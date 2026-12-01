@@ -79,7 +79,7 @@ def next_adr_number(out_dir: Path) -> int:
 
 
 def _is_non_empty_str(value: Any) -> bool:
-    return isinstance(value, str) and bool(value.strip())
+    return isinstance(value, str) and bool(_CONTROL_CHARS_RE.sub("", value).strip())
 
 
 def _is_strict_int(value: Any) -> bool:
@@ -102,32 +102,55 @@ def _is_macos_root_symlink(path: Path) -> bool:
     return path.parent == Path("/") and path.resolve() == Path(f"/private{path}")
 
 
-def _assert_no_symlink_ancestors(abs_path: Path) -> None:
-    for ancestor in abs_path.parents:
+def _matches_lexical_modulo_macos_root(abs_path: Path, resolved_path: Path) -> bool:
+    if resolved_path == abs_path:
+        return True
+    parts = abs_path.parts
+    if len(parts) >= 2 and parts[0] == "/":
+        root_entry = Path("/") / parts[1]
+        if _is_macos_root_symlink(root_entry):
+            return resolved_path == Path(f"/private{abs_path}")
+    return False
+
+
+def _assert_safe_path(raw_path: Path, *, expect_dir: bool) -> None:
+    raw_path = Path(raw_path)
+    if ".." in raw_path.parts:
+        raise ValueError(f"Refusing path containing parent traversal '..': {raw_path}")
+
+    cur = Path(raw_path.anchor) if raw_path.is_absolute() else Path.cwd()
+    for ancestor in (cur, *cur.parents):
         if ancestor == Path("/"):
             continue
-        if ancestor.is_symlink():
-            if _is_macos_root_symlink(ancestor):
-                continue
+        if ancestor.is_symlink() and not _is_macos_root_symlink(ancestor):
             raise ValueError(f"Refusing to access symlink ancestor directory: {ancestor}")
+
+    start_idx = 1 if raw_path.is_absolute() else 0
+    for part in raw_path.parts[start_idx:]:
+        if part in ("", "."):
+            continue
+        cur = cur / part
+        if cur.is_symlink() and not _is_macos_root_symlink(cur):
+            raise ValueError(f"Refusing to access symlink path: {cur}")
+
+    abs_path = Path(os.path.abspath(raw_path))
+    resolved_path = abs_path.resolve()
+    if not _matches_lexical_modulo_macos_root(abs_path, resolved_path):
+        raise ValueError(f"Refusing path whose resolved target differs from lexical path: {raw_path}")
+
+    if abs_path.exists():
+        if expect_dir and not abs_path.is_dir():
+            raise ValueError(f"Output directory path is not a directory: {raw_path}")
+        if not expect_dir and abs_path.is_dir():
+            raise ValueError(f"Target path is a directory, expected a file: {raw_path}")
 
 
 def _assert_safe_dir(dir_path: Path) -> None:
-    abs_dir = Path(os.path.abspath(dir_path))
-    if abs_dir.is_symlink():
-        raise ValueError(f"Refusing to access symlink directory: {dir_path}")
-    _assert_no_symlink_ancestors(abs_dir)
-    if abs_dir.exists() and not abs_dir.is_dir():
-        raise ValueError(f"Output directory path is not a directory: {dir_path}")
+    _assert_safe_path(dir_path, expect_dir=True)
 
 
 def _assert_safe_target(target_path: Path) -> None:
-    abs_path = Path(os.path.abspath(target_path))
-    if abs_path.is_symlink():
-        raise ValueError(f"Refusing to access symlink path: {target_path}")
-    _assert_no_symlink_ancestors(abs_path)
-    if abs_path.exists() and abs_path.is_dir():
-        raise ValueError(f"Target path is a directory, expected a file: {target_path}")
+    _assert_safe_path(target_path, expect_dir=False)
 
 
 def _write_text_no_symlink(
@@ -424,8 +447,8 @@ def _sanitize_prose(text: str) -> str:
 
 
 def sanitize_md_cell(text: str) -> str:
-    """Strip ASCII control chars, collapse newlines/tabs to spaces, and escape pipes."""
-    return _sanitize_inline(text).replace("|", "\\|")
+    """Strip ASCII control chars, collapse newlines/tabs to spaces, and escape backslashes and pipes."""
+    return _sanitize_inline(text).replace("\\", "\\\\").replace("|", "\\|")
 
 
 def _validate_verdict(verdict: Any, options: list[str]) -> dict[str, str]:
@@ -473,7 +496,7 @@ def render_markdown(session: dict[str, Any], adr_number: int, verdict: dict[str,
 
     _assert_valid_session(session)
 
-    options: list[str] = session["options"]
+    options = _normalize_and_validate_options(session.get("options"))  # type: ignore[arg-type]
     clean_verdict = _validate_verdict(verdict, options)
     stages = session["stages"]
     frame = stages["FRAME"]
@@ -577,7 +600,8 @@ def render_session(session_path: Path, out_dir: Path, verdict: dict[str, Any]) -
     """Validate a session, render ADR Markdown, and atomically write NNN-<slug>.md."""
     session = _read_json_no_symlink(session_path)
     _assert_valid_session(session)
-    _validate_verdict(verdict, session["options"])
+    options = _normalize_and_validate_options(session.get("options"))  # type: ignore[arg-type]
+    _validate_verdict(verdict, options)
     _assert_safe_dir(out_dir)
 
     adr_number = next_adr_number(out_dir)

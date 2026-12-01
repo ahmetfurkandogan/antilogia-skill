@@ -1,6 +1,7 @@
 import contextlib
 import io
 import json
+import re
 import sys
 import tempfile
 import unittest
@@ -683,6 +684,9 @@ class TestDecisionLog(unittest.TestCase):
         self.assertEqual(sanitize_md_cell("x\x00y\x07z\x1b[31m\x7fw"), "xyz[31mw")
         self.assertEqual(sanitize_md_cell("left|mid|right\n\nnext"), "left\\|mid\\|right next")
         self.assertEqual(sanitize_md_cell("   \x00\n\t  "), "")
+        escaped = sanitize_md_cell(r"a\|b")
+        self.assertEqual(escaped, r"a\\\|b")
+        self.assertEqual(re.findall(r"(?<!\\)(?:\\\\)*\|", f"| {escaped} |"), ["|", "|"])
 
     def test_render_blocks_incomplete_session_and_writes_no_files(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -993,7 +997,7 @@ class TestDecisionLog(unittest.TestCase):
             table_rows = [line for line in matrix_section.splitlines() if line.startswith("|")]
             self.assertEqual(len(table_rows), 2 + len(RISK_DOMAINS))
             for row in table_rows:
-                unescaped_pipes = len(row.replace("\\|", "")) - len(row.replace("\\|", "").replace("|", ""))
+                unescaped_pipes = len(re.findall(r"(?<!\\)(?:\\\\)*\|", row))
                 self.assertEqual(unescaped_pipes, 4, f"Broken table row: {row}")
 
             # Pros & Cons table rows must also preserve exact column pipe count (4 pipes for 3 cols)
@@ -1001,7 +1005,7 @@ class TestDecisionLog(unittest.TestCase):
             pc_rows = [line for line in pc_section.splitlines() if line.startswith("|")]
             self.assertEqual(len(pc_rows), 2 + len(options))
             for row in pc_rows:
-                unescaped_pipes = len(row.replace("\\|", "")) - len(row.replace("\\|", "").replace("|", ""))
+                unescaped_pipes = len(re.findall(r"(?<!\\)(?:\\\\)*\|", row))
                 self.assertEqual(unescaped_pipes, 4, f"Broken Pros & Cons row: {row}")
 
             # Verify default --out-dir is Path("docs/decisions")
@@ -1021,6 +1025,108 @@ class TestDecisionLog(unittest.TestCase):
                 ]
             )
             self.assertEqual(parsed_render.out_dir, Path("docs/decisions"))
+
+    def test_render_rejects_dotdot_symlink_bypass_regular_file_and_control_only_rationale(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            session_path = root / "session.json"
+            self._create_complete_session(session_path)
+
+            # 1. Symlink + ".." lexical collapse bypass: work/link_dir/.. where link_dir -> outside/sub
+            work = root / "work"
+            work.mkdir()
+            outside = root / "outside"
+            outside_sub = outside / "sub"
+            outside_sub.mkdir(parents=True)
+            (work / "link_dir").symlink_to(outside_sub)
+
+            dotdot_out = work / "link_dir" / ".."
+            self.assertEqual(
+                main(
+                    [
+                        "render",
+                        "--session",
+                        str(session_path),
+                        "--out-dir",
+                        str(dotdot_out),
+                        "--chosen",
+                        "LiteLLM Proxy",
+                        "--rationale",
+                        "Rationale",
+                        "--revisit",
+                        "Trigger",
+                    ]
+                ),
+                2,
+            )
+            self.assertEqual(list(outside.iterdir()), [outside_sub])
+            self.assertEqual(list(outside_sub.iterdir()), [])
+            self.assertEqual(list(work.iterdir()), [work / "link_dir"])
+
+            # 2. out_dir being an existing regular file returns exit 2
+            file_out_dir = root / "not_a_dir"
+            file_out_dir.write_text("file content", encoding="utf-8")
+            self.assertEqual(
+                main(
+                    [
+                        "render",
+                        "--session",
+                        str(session_path),
+                        "--out-dir",
+                        str(file_out_dir),
+                        "--chosen",
+                        "LiteLLM Proxy",
+                        "--rationale",
+                        "Rationale",
+                        "--revisit",
+                        "Trigger",
+                    ]
+                ),
+                2,
+            )
+            self.assertEqual(file_out_dir.read_text(encoding="utf-8"), "file content")
+
+            # 3. Control-char-only --rationale "\x00" returns exit 2
+            clean_out = root / "clean_out"
+            self.assertEqual(
+                main(
+                    [
+                        "render",
+                        "--session",
+                        str(session_path),
+                        "--out-dir",
+                        str(clean_out),
+                        "--chosen",
+                        "LiteLLM Proxy",
+                        "--rationale",
+                        "\x00",
+                        "--revisit",
+                        "Trigger",
+                    ]
+                ),
+                2,
+            )
+            self.assertFalse(clean_out.exists())
+
+            # 4. --chosen with surrounding whitespace trims and renders cleanly
+            rc_trimmed = main(
+                [
+                    "render",
+                    "--session",
+                    str(session_path),
+                    "--out-dir",
+                    str(clean_out),
+                    "--chosen",
+                    "  LiteLLM Proxy  ",
+                    "--rationale",
+                    "Valid rationale",
+                    "--revisit",
+                    "Valid trigger",
+                ]
+            )
+            self.assertEqual(rc_trimmed, 0)
+            rendered_md = (clean_out / "001-litellm-vs-ollama.md").read_text(encoding="utf-8")
+            self.assertIn("- **Chosen Option:** LiteLLM Proxy\n", rendered_md)
 
 
 if __name__ == "__main__":
