@@ -1316,6 +1316,20 @@ class TestDecisionLog(unittest.TestCase):
         for fallacy_name in expected_fallacies:
             self.assertIn(fallacy_name, fallacies_text, f"fallacies.md must cover {fallacy_name!r}")
 
+    def test_slugify_caps_length_to_avoid_name_max_errors(self) -> None:
+        long_topic = "architecture-decision-" + ("x" * 10_000)
+        slug = slugify(long_topic)
+        self.assertLessEqual(len(slug), 80)
+        self.assertFalse(slug.endswith("-"))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            out_dir = Path(tmp) / "decisions"
+            rc = main(["init", "--topic", long_topic, "--options", "Opt A", "Opt B", "--out-dir", str(out_dir)])
+            self.assertEqual(rc, 0)
+            created = list(out_dir.glob(".dialectica-*.json"))
+            self.assertEqual(len(created), 1)
+            self.assertLess(len(created[0].name), 255)
+
 
 if __name__ == "__main__":
     unittest.main()

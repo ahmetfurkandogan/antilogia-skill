@@ -55,14 +55,18 @@ _DOMAIN_LABELS: dict[str, str] = {
 }
 
 
+MAX_SLUG_LENGTH = 80
+
+
 def slugify(text: str) -> str:
-    """Normalize text (including Turkish characters) into a safe ASCII slug."""
+    """Normalize text (including Turkish characters) into a safe, length-bounded ASCII slug."""
     if not isinstance(text, str):
         raise ValueError("Topic must be a string")
     normalized = text.translate(_TURKISH_CHAR_MAP)
     normalized = unicodedata.normalize("NFKD", normalized)
     ascii_only = "".join(ch for ch in normalized if unicodedata.category(ch) != "Mn")
     slug = re.sub(r"[^a-z0-9]+", "-", ascii_only.lower()).strip("-")
+    slug = slug[:MAX_SLUG_LENGTH].rstrip("-")
     return slug or "decision"
 
 
