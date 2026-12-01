@@ -1,0 +1,29 @@
+name: macOS CI
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "0 6 * * 1"
+
+permissions:
+  contents: read
+
+jobs:
+  test-macos:
+    name: macos-latest / Python 3.12
+    runs-on: macos-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Run Python state-machine unit tests
+        run: python3 -m unittest discover -s tests -p "test_decision_log.py" -v
+
+      - name: Run cross-platform installer tests
+        run: bash tests/test_install.sh
