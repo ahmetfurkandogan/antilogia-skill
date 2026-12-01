@@ -1,3 +1,5 @@
+import contextlib
+import io
 import json
 import sys
 import tempfile
@@ -347,6 +349,318 @@ class TestDecisionLog(unittest.TestCase):
             self.assertEqual(missing, [])
             self.assertTrue(any("score must be an integer between 1 and 5" in e for e in errors))
             self.assertEqual(main(["validate", "--session", str(session_path)]), 2)
+
+    def test_record_cli_json_and_json_file_flags(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            session_path = root / "session.json"
+            options = ["LiteLLM Proxy", "Ollama"]
+            init_session("LiteLLM vs Ollama", options, session_path)
+
+            frame_file = root / "frame.json"
+            frame_file.write_text(json.dumps(_valid_frame()), encoding="utf-8")
+            self.assertEqual(
+                main(
+                    [
+                        "record",
+                        "--session",
+                        str(session_path),
+                        "--stage",
+                        "FRAME",
+                        "--json-file",
+                        str(frame_file),
+                    ]
+                ),
+                0,
+            )
+            self.assertEqual(
+                main(
+                    [
+                        "record",
+                        "--session",
+                        str(session_path),
+                        "--stage",
+                        "INTERROGATE",
+                        "--json",
+                        json.dumps(_valid_interrogate()),
+                    ]
+                ),
+                0,
+            )
+            self.assertEqual(
+                main(
+                    [
+                        "record",
+                        "--session",
+                        str(session_path),
+                        "--stage",
+                        "STEELMAN",
+                        "--json",
+                        json.dumps(_valid_steelman()),
+                    ]
+                ),
+                0,
+            )
+
+            # Invalid RISK_SCAN via --json returns exit 2
+            bad_risk = _valid_risk_scan(options)
+            bad_risk["scores"]["Ollama"]["security"]["score"] = 9
+            self.assertEqual(
+                main(
+                    [
+                        "record",
+                        "--session",
+                        str(session_path),
+                        "--stage",
+                        "RISK_SCAN",
+                        "--json",
+                        json.dumps(bad_risk),
+                    ]
+                ),
+                2,
+            )
+
+            # Invalid RISK_SCAN via --json-file returns exit 2
+            bad_risk_file = root / "bad_risk.json"
+            bad_risk_file.write_text(json.dumps(bad_risk), encoding="utf-8")
+            self.assertEqual(
+                main(
+                    [
+                        "record",
+                        "--session",
+                        str(session_path),
+                        "--stage",
+                        "RISK_SCAN",
+                        "--json-file",
+                        str(bad_risk_file),
+                    ]
+                ),
+                2,
+            )
+
+            # Valid RISK_SCAN via --json returns exit 0
+            self.assertEqual(
+                main(
+                    [
+                        "record",
+                        "--session",
+                        str(session_path),
+                        "--stage",
+                        "RISK_SCAN",
+                        "--json",
+                        json.dumps(_valid_risk_scan(options)),
+                    ]
+                ),
+                0,
+            )
+
+    def test_validate_cli_stdout_json_contract(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            session_path = Path(tmpdir) / "session.json"
+            options = ["Postgres", "SQLite"]
+            init_session("DB Choice", options, session_path)
+
+            buf_invalid = io.StringIO()
+            with contextlib.redirect_stdout(buf_invalid):
+                rc_invalid = main(["validate", "--session", str(session_path)])
+            self.assertEqual(rc_invalid, 2)
+            out_invalid = json.loads(buf_invalid.getvalue())
+            self.assertEqual(
+                out_invalid,
+                {
+                    "valid": False,
+                    "missing_stages": list(REQUIRED_STAGES),
+                    "errors": [],
+                },
+            )
+
+            record_stage(session_path, "FRAME", _valid_frame())
+            record_stage(session_path, "INTERROGATE", _valid_interrogate())
+            record_stage(session_path, "STEELMAN", _valid_steelman())
+            record_stage(session_path, "RISK_SCAN", _valid_risk_scan(options))
+
+            buf_valid = io.StringIO()
+            with contextlib.redirect_stdout(buf_valid):
+                rc_valid = main(["validate", "--session", str(session_path)])
+            self.assertEqual(rc_valid, 0)
+            out_valid = json.loads(buf_valid.getvalue())
+            self.assertEqual(
+                out_valid,
+                {
+                    "valid": True,
+                    "missing_stages": [],
+                    "errors": [],
+                },
+            )
+
+    def test_ancestor_symlink_and_symlink_json_file_and_validate_rejected(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            real_dir = root / "real_dir"
+            real_dir.mkdir()
+            link_dir = root / "link_dir"
+            link_dir.symlink_to(real_dir)
+
+            # Deeply nested path under a symlinked ancestor directory
+            nested_session = link_dir / "nested" / "deep" / "session.json"
+            self.assertEqual(
+                main(
+                    [
+                        "init",
+                        "--topic",
+                        "Ancestor Symlink Test",
+                        "--options",
+                        "Option A",
+                        "Option B",
+                        "--session",
+                        str(nested_session),
+                    ]
+                ),
+                2,
+            )
+            self.assertFalse((real_dir / "nested").exists())
+
+            # Real session in normal dir
+            real_session = root / "session.json"
+            init_session("Normal Topic", ["Option A", "Option B"], real_session)
+
+            # Symlinked --json-file rejected with exit 2
+            real_payload = root / "frame.json"
+            real_payload.write_text(json.dumps(_valid_frame()), encoding="utf-8")
+            link_payload = root / "link_frame.json"
+            link_payload.symlink_to(real_payload)
+            self.assertEqual(
+                main(
+                    [
+                        "record",
+                        "--session",
+                        str(real_session),
+                        "--stage",
+                        "FRAME",
+                        "--json-file",
+                        str(link_payload),
+                    ]
+                ),
+                2,
+            )
+
+            # Symlinked validate --session rejected with exit 2
+            link_session = root / "link_session.json"
+            link_session.symlink_to(real_session)
+            self.assertEqual(main(["validate", "--session", str(link_session)]), 2)
+
+    def test_non_object_deeply_nested_and_oversized_json_rejected(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            session_path = root / "session.json"
+            init_session("Payload Hardening", ["Opt A", "Opt B"], session_path)
+
+            # Non-object JSON payload "[]"
+            self.assertEqual(
+                main(
+                    [
+                        "record",
+                        "--session",
+                        str(session_path),
+                        "--stage",
+                        "FRAME",
+                        "--json",
+                        "[]",
+                    ]
+                ),
+                2,
+            )
+
+            # Deeply nested JSON "[" * 2000 (triggers RecursionError in json.loads)
+            deeply_nested = "[" * 2000
+            self.assertEqual(
+                main(
+                    [
+                        "record",
+                        "--session",
+                        str(session_path),
+                        "--stage",
+                        "FRAME",
+                        "--json",
+                        deeply_nested,
+                    ]
+                ),
+                2,
+            )
+            deep_file = root / "deep.json"
+            deep_file.write_text(deeply_nested, encoding="utf-8")
+            self.assertEqual(
+                main(
+                    [
+                        "record",
+                        "--session",
+                        str(session_path),
+                        "--stage",
+                        "FRAME",
+                        "--json-file",
+                        str(deep_file),
+                    ]
+                ),
+                2,
+            )
+
+            # Oversized JSON (> 1 MiB)
+            oversized = json.dumps({"constraints": ["x" * (1_048_576 + 100)]})
+            self.assertEqual(
+                main(
+                    [
+                        "record",
+                        "--session",
+                        str(session_path),
+                        "--stage",
+                        "FRAME",
+                        "--json",
+                        oversized,
+                    ]
+                ),
+                2,
+            )
+            oversized_file = root / "oversized.json"
+            oversized_file.write_text(oversized, encoding="utf-8")
+            self.assertEqual(
+                main(
+                    [
+                        "record",
+                        "--session",
+                        str(session_path),
+                        "--stage",
+                        "FRAME",
+                        "--json-file",
+                        str(oversized_file),
+                    ]
+                ),
+                2,
+            )
+
+    def test_init_with_out_dir_and_omitted_session(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            out_dir = Path(tmpdir) / "decisions"
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                rc = main(
+                    [
+                        "init",
+                        "--topic",
+                        "LiteLLM vs Ollama: Güvenlik",
+                        "--options",
+                        "LiteLLM Proxy",
+                        "Ollama",
+                        "--out-dir",
+                        str(out_dir),
+                    ]
+                )
+            self.assertEqual(rc, 0)
+            expected_path = out_dir / ".dialectica-litellm-vs-ollama-guvenlik.json"
+            self.assertTrue(expected_path.is_file())
+            stdout_data = json.loads(buf.getvalue())
+            self.assertEqual(stdout_data["status"], "initialized")
+            self.assertEqual(stdout_data["slug"], "litellm-vs-ollama-guvenlik")
+            self.assertEqual(Path(stdout_data["session"]), expected_path)
 
 
 if __name__ == "__main__":

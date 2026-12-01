@@ -12,6 +12,8 @@ import errno
 import json
 import os
 import re
+import secrets
+import stat
 import sys
 import unicodedata
 from datetime import datetime, timezone
@@ -20,6 +22,7 @@ from typing import Any
 
 REQUIRED_STAGES: tuple[str, ...] = ("FRAME", "INTERROGATE", "STEELMAN", "RISK_SCAN")
 RISK_DOMAINS: tuple[str, ...] = ("architecture", "security", "deployment", "cost", "lock_in")
+MAX_JSON_BYTES: int = 1_048_576
 
 _TURKISH_CHAR_MAP = str.maketrans(
     {
@@ -85,45 +88,69 @@ def _validate_str_list(value: Any, field: str, errors: list[str], *, allow_empty
             errors.append(f"{field}[{idx}] must be a non-empty string")
 
 
-def _assert_safe_session_target(session_path: Path) -> None:
-    if session_path.is_symlink():
-        raise ValueError(f"Refusing to access symlink session path: {session_path}")
-    if session_path.parent.is_symlink():
-        raise ValueError(f"Refusing to access symlink parent directory: {session_path.parent}")
-    if session_path.exists() and session_path.is_dir():
-        raise ValueError(f"Session path is a directory, expected a file: {session_path}")
+def _is_macos_root_symlink(path: Path) -> bool:
+    return path.parent == Path("/") and path.resolve() == Path(f"/private{path}")
+
+
+def _assert_safe_target(target_path: Path) -> None:
+    abs_path = Path(os.path.abspath(target_path))
+    if abs_path.is_symlink():
+        raise ValueError(f"Refusing to access symlink path: {target_path}")
+    for ancestor in abs_path.parents:
+        if ancestor == Path("/"):
+            continue
+        if ancestor.is_symlink():
+            if _is_macos_root_symlink(ancestor):
+                continue
+            raise ValueError(f"Refusing to access symlink ancestor directory: {ancestor}")
+    if abs_path.exists() and abs_path.is_dir():
+        raise ValueError(f"Target path is a directory, expected a file: {target_path}")
 
 
 def _write_json_no_symlink(session_path: Path, payload: dict[str, Any]) -> None:
-    _assert_safe_session_target(session_path)
+    _assert_safe_target(session_path)
     session_path.parent.mkdir(parents=True, exist_ok=True)
-    _assert_safe_session_target(session_path)
+    _assert_safe_target(session_path)
 
     serialized = json.dumps(payload, indent=2, ensure_ascii=False) + "\n"
-    flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0)
+    tmp_path = session_path.parent / f".{session_path.name}.{os.getpid()}.{secrets.token_hex(6)}.tmp"
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
     try:
-        fd = os.open(session_path, flags, 0o644)
+        fd = os.open(tmp_path, flags, 0o600)
     except OSError as exc:
         if exc.errno == errno.ELOOP:
-            raise ValueError(f"Refusing to write to symlink target: {session_path}") from exc
+            raise ValueError(f"Refusing to write through symlink: {tmp_path}") from exc
         raise
-    with os.fdopen(fd, "w", encoding="utf-8") as handle:
-        handle.write(serialized)
+
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(serialized)
+            handle.flush()
+        _assert_safe_target(session_path)
+        os.replace(tmp_path, session_path)
+    except BaseException:
+        tmp_path.unlink(missing_ok=True)
+        raise
 
 
-def _read_json_no_symlink(session_path: Path) -> dict[str, Any]:
-    _assert_safe_session_target(session_path)
+def _read_json_no_symlink(json_path: Path) -> dict[str, Any]:
+    _assert_safe_target(json_path)
     flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
     try:
-        fd = os.open(session_path, flags)
+        fd = os.open(json_path, flags)
     except OSError as exc:
         if exc.errno == errno.ELOOP:
-            raise ValueError(f"Refusing to read from symlink target: {session_path}") from exc
+            raise ValueError(f"Refusing to read from symlink target: {json_path}") from exc
         raise
     with os.fdopen(fd, "r", encoding="utf-8") as handle:
+        st = os.fstat(handle.fileno())
+        if not stat.S_ISREG(st.st_mode):
+            raise ValueError(f"Refusing to read non-regular file: {json_path}")
+        if st.st_size > MAX_JSON_BYTES:
+            raise ValueError(f"JSON file exceeds {MAX_JSON_BYTES} byte limit: {json_path}")
         data = json.load(handle)
     if not isinstance(data, dict):
-        raise ValueError("Session JSON root must be an object")
+        raise ValueError("JSON root must be an object")
     return data
 
 
@@ -352,7 +379,18 @@ def _build_parser() -> argparse.ArgumentParser:
         nargs="+",
         help="At least two distinct candidate options.",
     )
-    init_parser.add_argument("--session", required=True, type=Path, help="Session JSON file path.")
+    init_parser.add_argument(
+        "--out-dir",
+        type=Path,
+        default=Path("."),
+        help="Output directory for default session file (default: current directory).",
+    )
+    init_parser.add_argument(
+        "--session",
+        type=Path,
+        default=None,
+        help="Session JSON file path (default: <out-dir>/.dialectica-<slug>.json).",
+    )
 
     record_parser = subparsers.add_parser("record", help="Record a dialectical stage.")
     record_parser.add_argument("--session", required=True, type=Path, help="Session JSON file path.")
@@ -363,8 +401,19 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Stage name to record.",
     )
     data_group = record_parser.add_mutually_exclusive_group(required=True)
-    data_group.add_argument("--data", help="JSON object payload for the stage.")
-    data_group.add_argument("--data-file", type=Path, help="Path to JSON file containing stage payload.")
+    data_group.add_argument(
+        "--json",
+        "--data",
+        dest="json_data",
+        help="JSON object payload for the stage.",
+    )
+    data_group.add_argument(
+        "--json-file",
+        "--data-file",
+        dest="json_file",
+        type=Path,
+        help="Path to JSON file containing stage payload.",
+    )
 
     validate_parser = subparsers.add_parser("validate", help="Validate session completeness and schemas.")
     validate_parser.add_argument("--session", required=True, type=Path, help="Session JSON file path.")
@@ -373,15 +422,14 @@ def _build_parser() -> argparse.ArgumentParser:
 
 
 def _load_stage_payload(args: argparse.Namespace) -> dict[str, Any]:
-    if args.data is not None:
-        payload = json.loads(args.data)
-    else:
-        if args.data_file.is_symlink():
-            raise ValueError(f"Refusing to read symlink data file: {args.data_file}")
-        payload = json.loads(args.data_file.read_text(encoding="utf-8"))
-    if not isinstance(payload, dict):
-        raise ValueError("Stage payload must be a JSON object")
-    return payload
+    if args.json_data is not None:
+        if len(args.json_data.encode("utf-8")) > MAX_JSON_BYTES:
+            raise ValueError(f"JSON payload exceeds {MAX_JSON_BYTES} byte limit")
+        payload = json.loads(args.json_data)
+        if not isinstance(payload, dict):
+            raise ValueError("Stage payload must be a JSON object")
+        return payload
+    return _read_json_no_symlink(args.json_file)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -396,8 +444,13 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         if args.command == "init":
-            session = init_session(args.topic, args.options, args.session)
-            print(json.dumps({"status": "initialized", "slug": session["slug"], "session": str(args.session)}))
+            session_path = (
+                args.session
+                if args.session is not None
+                else args.out_dir / f".dialectica-{slugify(args.topic)}.json"
+            )
+            session = init_session(args.topic, args.options, session_path)
+            print(json.dumps({"status": "initialized", "slug": session["slug"], "session": str(session_path)}))
             return 0
 
         if args.command == "record":
@@ -412,7 +465,7 @@ def main(argv: list[str] | None = None) -> int:
             result = {"valid": valid, "missing_stages": missing, "errors": errors}
             print(json.dumps(result))
             return 0 if valid else 2
-    except (ValueError, OSError, json.JSONDecodeError) as exc:
+    except (ValueError, OSError, json.JSONDecodeError, RecursionError) as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 2
 
