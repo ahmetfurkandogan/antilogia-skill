@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+SCRIPT_DIR="$(cd -P -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 SOURCE_DIR="$SCRIPT_DIR/skills/dialectica"
 
 TARGET="all"
@@ -83,6 +83,16 @@ if [[ -z "$TARGET_HOME" || "$TARGET_HOME" == "/" ]]; then
   exit 2
 fi
 
+if [[ "$TARGET_HOME" == -* ]]; then
+  echo "Error: --home must not start with '-'." >&2
+  exit 2
+fi
+
+if [[ "$TARGET_HOME" =~ (^|/)\.\.(/|$) ]]; then
+  echo "Error: --home must not contain '..' path segments." >&2
+  exit 2
+fi
+
 while [[ "$TARGET_HOME" == */ ]]; do
   TARGET_HOME="${TARGET_HOME%/}"
 done
@@ -92,22 +102,48 @@ if [[ -z "$TARGET_HOME" || "$TARGET_HOME" == "/" ]]; then
   exit 2
 fi
 
+if [[ -e "$TARGET_HOME" ]]; then
+  if [[ ! -d "$TARGET_HOME" ]]; then
+    echo "Error: --home '$TARGET_HOME' exists and is not a directory." >&2
+    exit 2
+  fi
+  real_home="$(cd -P -- "$TARGET_HOME" && pwd)"
+  if [[ -z "$real_home" || "$real_home" == "/" ]]; then
+    echo "Error: --home must not resolve to '/'." >&2
+    exit 2
+  fi
+fi
+
 if [[ ! -d "$SOURCE_DIR" || ! -f "$SOURCE_DIR/SKILL.md" ]]; then
   echo "Error: Canonical skill directory not found at '$SOURCE_DIR'." >&2
   exit 2
 fi
 
+REAL_SOURCE="$(cd -P -- "$SOURCE_DIR" && pwd)"
+
 install_one() {
   local dest="$1"
   local parent_dir
+  local real_parent
 
   if [[ -z "$dest" || "$dest" == "/" || "$dest" != */dialectica ]]; then
     echo "Error: Refusing unsafe destination path '$dest'." >&2
     exit 2
   fi
 
-  parent_dir="$(dirname "$dest")"
+  parent_dir="$(dirname -- "$dest")"
   mkdir -p -- "$parent_dir"
+
+  real_parent="$(cd -P -- "$parent_dir" && pwd)"
+  if [[ -z "$real_parent" || "$real_parent" == "/" ]]; then
+    echo "Error: Refusing unsafe resolved parent directory '$real_parent'." >&2
+    exit 2
+  fi
+
+  if [[ "$real_parent/$(basename -- "$dest")" == "$REAL_SOURCE" ]]; then
+    echo "Error: Refusing self-destructive install over canonical source '$REAL_SOURCE'." >&2
+    exit 2
+  fi
 
   if [[ -L "$dest" ]]; then
     rm -f -- "$dest"
@@ -120,8 +156,8 @@ install_one() {
     echo "Linked dialectica -> $dest"
   else
     mkdir -p -- "$dest"
-    cp -R "$SOURCE_DIR/." "$dest/"
-    find "$dest" -type d -name "__pycache__" -exec rm -rf -- {} + 2>/dev/null || true
+    cp -RPp -- "$SOURCE_DIR/." "$dest/"
+    find -- "$dest" -type d -name "__pycache__" -prune -exec rm -rf -- {} +
     echo "Installed dialectica -> $dest"
   fi
 }
