@@ -3,7 +3,7 @@
 > **Anti-sycophancy architectural decision reviewer for coding agents.**
 > Named after the ancient Greek *antilogia* (ἀντιλογία)—the disciplined practice of testing every thesis against its strongest counter-argument. Antilogia forces every technical decision through a deterministic 5-stage adversarial gate before your agent can rubber-stamp an option, and renders a numbered Pros & Cons Architecture Decision Record (ADR) in pure Markdown.
 
-[![CI](https://github.com/<your-org>/antilogia/actions/workflows/ci.yml/badge.svg)](https://github.com/<your-org>/antilogia/actions/workflows/ci.yml)
+[![CI](https://github.com/ahmetfurkandogan/antilogia/actions/workflows/ci.yml/badge.svg)](https://github.com/ahmetfurkandogan/antilogia/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-3776AB.svg)](https://www.python.org/downloads/)
 [![Dependencies: Zero](https://img.shields.io/badge/Dependencies-Zero%20(stdlib%20only)-2ea44f.svg)](#security--privacy)
@@ -52,7 +52,7 @@ If any of `FRAME`, `INTERROGATE`, `STEELMAN`, or `RISK_SCAN` is missing or fails
 Clone the repository once, then install into any supported agent platform. `skills/antilogia/` is the single canonical source of truth.
 
 ```bash
-git clone https://github.com/<your-org>/antilogia.git
+git clone https://github.com/ahmetfurkandogan/antilogia.git
 cd antilogia
 ```
 
