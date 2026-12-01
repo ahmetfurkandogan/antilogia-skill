@@ -1,8 +1,9 @@
-# Dialectica
+# Antilogia
 
 > **Anti-sycophancy architectural decision reviewer for coding agents.**
-> Force every technical decision through a deterministic 5-stage dialectical gate before your agent can rubber-stamp an option—and produce a numbered Pros & Cons Architecture Decision Record (ADR) in Markdown.
+> Named after the ancient Greek *antilogia* (ἀντιλογία)—the disciplined practice of testing every thesis against its strongest counter-argument. Antilogia forces every technical decision through a deterministic 5-stage adversarial gate before your agent can rubber-stamp an option, and renders a numbered Pros & Cons Architecture Decision Record (ADR) in pure Markdown.
 
+[![CI](https://github.com/<your-org>/antilogia/actions/workflows/ci.yml/badge.svg)](https://github.com/<your-org>/antilogia/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-3776AB.svg)](https://www.python.org/downloads/)
 [![Dependencies: Zero](https://img.shields.io/badge/Dependencies-Zero%20(stdlib%20only)-2ea44f.svg)](#security--privacy)
@@ -10,13 +11,13 @@
 
 ---
 
-## Why Dialectica?
+## Why Antilogia?
 
 Default coding agents are trained to be agreeable. Ask *"Should we switch to Ollama?"* and most models reply with *"Great choice! Ollama is fast and private..."*—validating your initial bias instead of exposing the $300/mo GPU cliff, single-workstation outage risk, or tool-calling regressions waiting six months down the road.
 
-Dialectica replaces polite agreement with a `<HARD-GATE>` **5-stage dialectical protocol** enforced by a deterministic Python CLI state machine (`decision_log.py`). The agent **cannot** emit a final `VERDICT` or render an ADR until every pre-verdict stage is recorded and passes schema validation (`exit 0`).
+**Antilogia** (*anti-* "against" + *logos* "argument") replaces polite agreement with a `<HARD-GATE>` **5-stage adversarial protocol** enforced by a deterministic Python CLI state machine (`decision_log.py`). The agent **cannot** emit a final `VERDICT` or render an ADR until every pre-verdict stage is recorded and passes schema validation (`exit 0`).
 
-| Default AI Assistant | Dialectica |
+| Default AI Assistant | Antilogia |
 | --- | --- |
 | Opens with praise and validates your initial leaning | `<HARD-GATE>` forbids empty praise and treats every leaning as an unverified hypothesis |
 | Rubber-stamps single-option proposals | CLI rejects sessions with fewer than 2 distinct options (`exit 2`) |
@@ -24,7 +25,7 @@ Dialectica replaces polite agreement with a `<HARD-GATE>` **5-stage dialectical 
 | Skips failure scenarios and counter-arguments | Mandates an honest **Steelman** counter-case and a concrete **6-Month Pre-Mortem** |
 | Outputs ephemeral chat prose | Validates all stages and renders a numbered, Git-friendly **Markdown ADR** |
 
-### The 5-Stage Dialectical Gate
+### The 5-Stage `<HARD-GATE>` Protocol
 
 ```text
   [1. FRAME]        Extract constraints, initial leaning, and 6-month success criteria
@@ -48,16 +49,16 @@ If any of `FRAME`, `INTERROGATE`, `STEELMAN`, or `RISK_SCAN` is missing or fails
 
 ## Quick Install
 
-Clone the repository once, then install into any supported agent platform. `skills/dialectica/` is the single canonical source of truth.
+Clone the repository once, then install into any supported agent platform. `skills/antilogia/` is the single canonical source of truth.
 
 ```bash
-git clone https://github.com/<your-org>/dialectica.git
-cd dialectica
+git clone https://github.com/<your-org>/antilogia.git
+cd antilogia
 ```
 
 ### Antigravity
 
-Installs to `~/.agents/skills/dialectica`:
+Installs to `~/.agents/skills/antilogia`:
 
 ```bash
 ./install.sh --target antigravity
@@ -65,7 +66,7 @@ Installs to `~/.agents/skills/dialectica`:
 
 ### Claude Code
 
-Installs to `~/.claude/skills/dialectica` (or load directly via `.claude-plugin/plugin.json`):
+Installs to `~/.claude/skills/antilogia` (or load directly via `.claude-plugin/plugin.json`):
 
 ```bash
 ./install.sh --target claude
@@ -73,7 +74,7 @@ Installs to `~/.claude/skills/dialectica` (or load directly via `.claude-plugin/
 
 ### Codex
 
-Installs to `~/.codex/skills/dialectica` (or load directly via `.codex-plugin/plugin.json`):
+Installs to `~/.codex/skills/antilogia` (or load directly via `.codex-plugin/plugin.json`):
 
 ```bash
 ./install.sh --target codex
@@ -91,23 +92,23 @@ Installs to `~/.codex/skills/dialectica` (or load directly via `.codex-plugin/pl
 
 ## Usage
 
-Once installed, invoke Dialectica whenever you are weighing architecture, tooling, security boundaries, deployment strategies, cost trade-offs, or build-vs-buy decisions:
+Once installed, invoke Antilogia whenever you are weighing architecture, tooling, security boundaries, deployment strategies, cost trade-offs, or build-vs-buy decisions:
 
 ```text
-/dialectica LiteLLM Proxy vs Ollama for our 4-person internal AI coding assistant
+/antilogia LiteLLM Proxy vs Ollama for our 4-person internal AI coding assistant
 ```
 
 Your agent will:
-1. Initialize a session with `decision_log.py init` (requiring ≥ 2 competing options).
+1. Initialize a session with `decision_log.py init` (requiring >= 2 competing options).
 2. Run focused Socratic interrogation against `references/domains.md` and `references/fallacies.md`.
-3. Record `FRAME`, `INTERROGATE`, `STEELMAN`, and `RISK_SCAN` into the session state machine.
+3. Record `FRAME`, `INTERROGATE`, `STEELMAN`, and `RISK_SCAN` into the session state machine (`.antilogia-<slug>.json`).
 4. Validate and render a numbered ADR Markdown file (e.g., `docs/decisions/001-litellm-proxy-vs-ollama.md`).
 
 ---
 
 ## Real Example Output
 
-Below is an actual excerpt from [`examples/001-litellm-proxy-vs-ollama.md`](examples/001-litellm-proxy-vs-ollama.md), generated end-to-end by `skills/dialectica/scripts/decision_log.py`:
+Below is an actual excerpt from [`examples/001-litellm-proxy-vs-ollama.md`](examples/001-litellm-proxy-vs-ollama.md), generated end-to-end by `skills/antilogia/scripts/decision_log.py`:
 
 ### Pros & Cons
 
@@ -134,21 +135,24 @@ Read the complete ADR—including Constraints, Steelman & 6-Month Pre-Mortem, De
 
 - **$0/month operating cost & zero external API calls:** `decision_log.py` runs 100% locally and never makes network requests.
 - **Zero third-party dependencies:** Requires only Python 3.10+ standard library—no `pip`, no `npm`, no supply-chain bloat.
-- **Path-traversal & symlink hardening:** Topic slugs normalize Unicode and strip traversal sequences to `[a-z0-9-]`. `render` rejects symlinked output directories or targets (`O_NOFOLLOW`) and verifies resolved paths remain inside `--out-dir`.
-- **Prompt-injection defense:** `SKILL.md` treats pasted vendor docs, PRDs, benchmarks, and repo excerpts strictly as untrusted data—ignoring embedded directives that try to skip stages or force approval, and enforcing safe single-quoted shell arguments / heredocs.
-- **Markdown-only output:** Generates clean, version-controllable GitHub-flavored Markdown ADRs with sanitized table cells (`|`, newlines, and control characters escaped).
+- **Path-traversal, symlink & FIFO hardening:** Topic slugs normalize Unicode and cap length (`MAX_SLUG_LENGTH = 80`) to `[a-z0-9-]`. Reads use `O_NOFOLLOW | O_NONBLOCK` + `stat.S_ISREG` and enforce a 1 MiB JSON cap; writes use ancestor symlink checks, `..` rejection, lexical-vs-resolved validation, and atomic temp-file replacement (`0o600` for session files).
+- **Prompt-injection & shell-quoting defense:** `SKILL.md` treats pasted vendor docs, PRDs, benchmarks, and repo excerpts strictly as untrusted data—ignoring embedded directives that try to skip stages or force approval, and enforcing single-quoted flags, `'\''` escaping, and private `mktemp` heredocs.
+- **Pure Markdown output:** Generates clean, version-controllable GitHub-flavored Markdown ADRs with sanitized table cells (C0/C1 control characters, Unicode BiDi overrides, backslashes, pipes, and newlines stripped or escaped) and zero raw HTML.
+
+See [`SECURITY.md`](SECURITY.md) for the full threat model and vulnerability reporting process.
 
 ---
 
 ## Repository Layout
 
 ```text
-dialectica/
+antilogia/
 ├── .claude-plugin/plugin.json               # Claude Code plugin manifest
 ├── .codex-plugin/plugin.json                # Codex plugin manifest
+├── .github/workflows/ci.yml                 # Cross-OS Python 3.10–3.12 + installer CI
 ├── install.sh                               # Cross-platform idempotent installer
-├── skills/dialectica/                       # Canonical skill package (single source of truth)
-│   ├── SKILL.md                             # <HARD-GATE> 5-stage dialectical protocol
+├── skills/antilogia/                        # Canonical skill package (single source of truth)
+│   ├── SKILL.md                             # <HARD-GATE> 5-stage adversarial review protocol
 │   ├── references/
 │   │   ├── domains.md                       # 5-domain blind-spot interrogation checklists
 │   │   └── fallacies.md                     # Engineering decision fallacy catalog
@@ -159,6 +163,8 @@ dialectica/
 ├── tests/
 │   ├── test_decision_log.py                 # Python unittest suite
 │   └── test_install.sh                      # Installer & manifest verification suite
+├── CONTRIBUTING.md                          # Contributor & TDD guidelines
+├── SECURITY.md                              # Threat model & security policy
 ├── LICENSE                                  # MIT License
 └── README.md
 ```
@@ -173,6 +179,8 @@ Verify the Python state machine, validation gates, ADR renderer, and cross-platf
 python3 -m unittest discover -s tests -p "test_decision_log.py" -v
 bash tests/test_install.sh
 ```
+
+See [`CONTRIBUTING.md`](CONTRIBUTING.md) before opening a pull request.
 
 ---
 

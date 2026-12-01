@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Dialectica session state machine and validation CLI.
+"""Antilogia session state machine and validation CLI.
 
 Zero-dependency Python 3.10+ implementation enforcing the pre-verdict
-dialectical stages (FRAME, INTERROGATE, STEELMAN, RISK_SCAN).
+review stages (FRAME, INTERROGATE, STEELMAN, RISK_SCAN).
 """
 
 from __future__ import annotations
@@ -361,7 +361,7 @@ _STAGE_VALIDATORS = {
 
 
 def init_session(topic: str, options: list[str], session_path: Path) -> dict[str, Any]:
-    """Initialize and persist a new Dialectica decision session."""
+    """Initialize and persist a new Antilogia decision session."""
     if not _is_non_empty_str(topic):
         raise ValueError("Topic must be a non-empty string")
     cleaned_topic = topic.strip()
@@ -496,7 +496,7 @@ def _assert_valid_session(session: dict[str, Any]) -> None:
 
 
 def render_markdown(session: dict[str, Any], adr_number: int, verdict: dict[str, Any]) -> str:
-    """Render a validated Dialectica session and verdict into pure ADR Markdown."""
+    """Render a validated Antilogia session and verdict into pure ADR Markdown."""
     if not _is_strict_int(adr_number) or adr_number < 1:
         raise ValueError("ADR number must be a positive integer")
 
@@ -627,7 +627,7 @@ def _parse_non_blank_path(raw: str) -> Path:
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="decision_log.py",
-        description="Dialectica anti-sycophancy architectural decision state machine.",
+        description="Antilogia anti-sycophancy architectural decision state machine.",
     )
     subparsers = parser.add_subparsers(dest="command", required=True)
 
@@ -649,10 +649,10 @@ def _build_parser() -> argparse.ArgumentParser:
         "--session",
         type=_parse_non_blank_path,
         default=None,
-        help="Session JSON file path (default: <out-dir>/.dialectica-<slug>.json).",
+        help="Session JSON file path (default: <out-dir>/.antilogia-<slug>.json).",
     )
 
-    record_parser = subparsers.add_parser("record", help="Record a dialectical stage.")
+    record_parser = subparsers.add_parser("record", help="Record a decision-review stage.")
     record_parser.add_argument("--session", required=True, type=_parse_non_blank_path, help="Session JSON file path.")
     record_parser.add_argument(
         "--stage",
@@ -730,7 +730,7 @@ def main(argv: list[str] | None = None) -> int:
             session_path = (
                 args.session
                 if args.session is not None
-                else args.out_dir / f".dialectica-{slugify(args.topic)}.json"
+                else args.out_dir / f".antilogia-{slugify(args.topic)}.json"
             )
             session = init_session(args.topic, args.options, session_path)
             print(json.dumps({"status": "initialized", "slug": session["slug"], "session": str(session_path)}))

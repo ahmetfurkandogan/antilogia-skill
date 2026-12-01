@@ -1,4 +1,4 @@
-# Dialectica Engineering Decision Fallacies
+# Antilogia Engineering Decision Fallacies
 
 Scan every user rationale during `FRAME` and `INTERROGATE` for these 8 recurring engineering fallacies. When spotted, name the fallacy neutrally (never mockingly), ask the Socratic counter-question, and record confirmed fallacies in `INTERROGATE.detected_fallacies`.
 

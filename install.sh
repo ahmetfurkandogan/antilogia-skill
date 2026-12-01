@@ -2,7 +2,7 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd -P -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
-SOURCE_DIR="$SCRIPT_DIR/skills/dialectica"
+SOURCE_DIR="$SCRIPT_DIR/skills/antilogia"
 
 TARGET="all"
 TARGET_HOME="${HOME:-}"
@@ -12,7 +12,7 @@ usage() {
   cat <<'EOF'
 Usage: install.sh [OPTIONS]
 
-Install the Dialectica skill package for Claude Code, Codex, and/or Antigravity.
+Install the Antilogia skill package for Claude Code, Codex, and/or Antigravity.
 
 Options:
   --target {claude|codex|antigravity|all}  Platform target (default: all)
@@ -131,7 +131,7 @@ install_one() {
   local parent_dir
   local real_parent
 
-  if [[ -z "$dest" || "$dest" == "/" || "$dest" != */dialectica ]]; then
+  if [[ -z "$dest" || "$dest" == "/" || "$dest" != */antilogia ]]; then
     echo "Error: Refusing unsafe destination path '$dest'." >&2
     exit 2
   fi
@@ -158,23 +158,23 @@ install_one() {
 
   if [[ "$MODE" == "symlink" ]]; then
     ln -s -- "$SOURCE_DIR" "$dest"
-    echo "Linked dialectica -> $dest"
+    echo "Linked antilogia -> $dest"
   else
     mkdir -p -- "$dest"
     cp -RPp -- "$SOURCE_DIR/." "$dest/"
     find -- "$dest" -type d -name "__pycache__" -prune -exec rm -rf -- {} +
-    echo "Installed dialectica -> $dest"
+    echo "Installed antilogia -> $dest"
   fi
 }
 
 if [[ "$TARGET" == "claude" || "$TARGET" == "all" ]]; then
-  install_one "$TARGET_HOME/.claude/skills/dialectica"
+  install_one "$TARGET_HOME/.claude/skills/antilogia"
 fi
 
 if [[ "$TARGET" == "codex" || "$TARGET" == "all" ]]; then
-  install_one "$TARGET_HOME/.codex/skills/dialectica"
+  install_one "$TARGET_HOME/.codex/skills/antilogia"
 fi
 
 if [[ "$TARGET" == "antigravity" || "$TARGET" == "all" ]]; then
-  install_one "$TARGET_HOME/.agents/skills/dialectica"
+  install_one "$TARGET_HOME/.agents/skills/antilogia"
 fi

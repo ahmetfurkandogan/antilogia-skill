@@ -8,7 +8,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-SCRIPTS_DIR = Path(__file__).resolve().parent.parent / "skills" / "dialectica" / "scripts"
+SCRIPTS_DIR = Path(__file__).resolve().parent.parent / "skills" / "antilogia" / "scripts"
 if str(SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DIR))
 
@@ -659,7 +659,7 @@ class TestDecisionLog(unittest.TestCase):
                     ]
                 )
             self.assertEqual(rc, 0)
-            expected_path = out_dir / ".dialectica-litellm-vs-ollama-guvenlik.json"
+            expected_path = out_dir / ".antilogia-litellm-vs-ollama-guvenlik.json"
             self.assertTrue(expected_path.is_file())
             stdout_data = json.loads(buf.getvalue())
             self.assertEqual(stdout_data["status"], "initialized")
@@ -1250,7 +1250,7 @@ class TestDecisionLog(unittest.TestCase):
             self.assertIn("- **Chosen Option:** LiteLLM Proxy\n", rendered_md)
 
     def test_skill_frontmatter_and_references_exist(self) -> None:
-        skill_dir = Path(__file__).resolve().parent.parent / "skills" / "dialectica"
+        skill_dir = Path(__file__).resolve().parent.parent / "skills" / "antilogia"
         skill_md_path = skill_dir / "SKILL.md"
         domains_path = skill_dir / "references" / "domains.md"
         fallacies_path = skill_dir / "references" / "fallacies.md"
@@ -1263,7 +1263,7 @@ class TestDecisionLog(unittest.TestCase):
         self.assertIsNotNone(fm_match, "SKILL.md must have a properly closed YAML frontmatter block")
         frontmatter = fm_match.group(1) if fm_match else ""
 
-        self.assertRegex(frontmatter, r"(?m)^name:\s*dialectica\s*$")
+        self.assertRegex(frontmatter, r"(?m)^name:\s*antilogia\s*$")
         desc_match = re.search(
             r"(?ms)^description:\s*(?:[>|]-?\n((?:[ \t]+.+\n?)+)|(.+))$",
             frontmatter,
@@ -1326,7 +1326,7 @@ class TestDecisionLog(unittest.TestCase):
             out_dir = Path(tmp) / "decisions"
             rc = main(["init", "--topic", long_topic, "--options", "Opt A", "Opt B", "--out-dir", str(out_dir)])
             self.assertEqual(rc, 0)
-            created = list(out_dir.glob(".dialectica-*.json"))
+            created = list(out_dir.glob(".antilogia-*.json"))
             self.assertEqual(len(created), 1)
             self.assertLess(len(created[0].name), 255)
 

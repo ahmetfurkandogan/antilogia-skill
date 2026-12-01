@@ -1,4 +1,4 @@
-# Dialectica Risk-Domain Interrogation Checklists
+# Antilogia Risk-Domain Interrogation Checklists
 
 Use these checklists during `INTERROGATE` and `RISK_SCAN` to expose blind spots across all five required `RISK_DOMAINS` (`architecture`, `security`, `deployment`, `cost`, `lock_in`). Never ask all questions at once—select the 1–2 highest-leverage blind spots per turn.
 

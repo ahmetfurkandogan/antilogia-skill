@@ -5,7 +5,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 
 BASE_TMP="${TMPDIR:-/tmp}"
-TMP_ROOT="$(mktemp -d "${BASE_TMP%/}/dialectica-test.XXXXXX")"
+TMP_ROOT="$(mktemp -d "${BASE_TMP%/}/antilogia-test.XXXXXX")"
 cleanup() {
   rm -rf -- "$TMP_ROOT"
 }
@@ -56,7 +56,7 @@ for manifest in "$REPO_ROOT/.claude-plugin/plugin.json" "$REPO_ROOT/.codex-plugi
 import json, sys
 with open(sys.argv[1], "r", encoding="utf-8") as f:
     data = json.load(f)
-assert data.get("name") == "dialectica", f"Unexpected name: {data.get('name')}"
+assert data.get("name") == "antilogia", f"Unexpected name: {data.get('name')}"
 assert data.get("skills") == "./skills", f"Unexpected skills: {data.get('skills')}"
 version = data.get("version")
 assert isinstance(version, str) and version.strip(), f"Missing/empty version: {version!r}"
@@ -69,11 +69,11 @@ INSTALL_SH="$REPO_ROOT/install.sh"
 [[ -x "$INSTALL_SH" ]] || fail "install.sh is missing or not executable: $INSTALL_SH"
 
 TARGETS=(
-  "$TMP_HOME/.claude/skills/dialectica"
-  "$TMP_HOME/.codex/skills/dialectica"
-  "$TMP_HOME/.agents/skills/dialectica"
+  "$TMP_HOME/.claude/skills/antilogia"
+  "$TMP_HOME/.codex/skills/antilogia"
+  "$TMP_HOME/.agents/skills/antilogia"
 )
-SOURCE_SKILL="$REPO_ROOT/skills/dialectica"
+SOURCE_SKILL="$REPO_ROOT/skills/antilogia"
 
 # Ensure __pycache__ exists in source scripts before copy to verify pruning
 python3 -B -c 'import py_compile, sys; py_compile.compile(sys.argv[1])' "$SOURCE_SKILL/scripts/decision_log.py" 2>/dev/null || true
@@ -88,7 +88,7 @@ for dest in "${TARGETS[@]}"; do
   assert_file "$dest/references/domains.md"
   assert_file "$dest/references/fallacies.md"
   assert_file "$dest/scripts/decision_log.py"
-  [[ ! -e "$dest/dialectica" ]] || fail "Unexpected nested dialectica/dialectica at $dest/dialectica"
+  [[ ! -e "$dest/antilogia" ]] || fail "Unexpected nested antilogia/antilogia at $dest/antilogia"
   [[ -z "$(find "$dest" -name "__pycache__")" ]] || fail "Unexpected __pycache__ found in $dest"
 done
 
@@ -100,7 +100,7 @@ for dest in "${TARGETS[@]}"; do
   assert_file "$dest/references/domains.md"
   assert_file "$dest/references/fallacies.md"
   assert_file "$dest/scripts/decision_log.py"
-  [[ ! -e "$dest/dialectica" ]] || fail "Nested dialectica/dialectica created on re-install at $dest/dialectica"
+  [[ ! -e "$dest/antilogia" ]] || fail "Nested antilogia/antilogia created on re-install at $dest/antilogia"
   [[ -z "$(find "$dest" -name "__pycache__")" ]] || fail "Unexpected __pycache__ found after re-install in $dest"
 done
 
@@ -122,7 +122,7 @@ for dest in "${TARGETS[@]}"; do
   assert_file "$dest/references/domains.md"
   assert_file "$dest/references/fallacies.md"
   assert_file "$dest/scripts/decision_log.py"
-  [[ ! -e "$dest/dialectica" ]] || fail "Nested dialectica/dialectica created after symlink->copy at $dest/dialectica"
+  [[ ! -e "$dest/antilogia" ]] || fail "Nested antilogia/antilogia created after symlink->copy at $dest/antilogia"
   [[ -z "$(find "$dest" -name "__pycache__")" ]] || fail "Unexpected __pycache__ found after symlink->copy in $dest"
 done
 
@@ -130,13 +130,13 @@ echo "6. Testing single-target isolation (--target claude)..."
 SINGLE_HOME="$TMP_ROOT/single target home"
 mkdir -p -- "$SINGLE_HOME"
 "$INSTALL_SH" --target claude --home "$SINGLE_HOME"
-assert_dir_not_symlink "$SINGLE_HOME/.claude/skills/dialectica"
-assert_file "$SINGLE_HOME/.claude/skills/dialectica/SKILL.md"
+assert_dir_not_symlink "$SINGLE_HOME/.claude/skills/antilogia"
+assert_file "$SINGLE_HOME/.claude/skills/antilogia/SKILL.md"
 [[ ! -e "$SINGLE_HOME/.codex" ]] || fail "Single-target claude unexpectedly created .codex"
 [[ ! -e "$SINGLE_HOME/.agents" ]] || fail "Single-target claude unexpectedly created .agents"
 
 echo "7. Testing installed CLI execution..."
-python3 "$TMP_HOME/.agents/skills/dialectica/scripts/decision_log.py" --help >/dev/null || fail "Installed decision_log.py --help failed"
+python3 "$TMP_HOME/.agents/skills/antilogia/scripts/decision_log.py" --help >/dev/null || fail "Installed decision_log.py --help failed"
 
 echo "8. Testing invalid arguments and security guards..."
 assert_exit_code 2 "$INSTALL_SH" --target foo --home "$TMP_HOME"
@@ -161,12 +161,12 @@ echo "9. Testing self-destruction guard (symlinked parent to repo skills)..."
 MOCK_REPO="$TMP_ROOT/mock_repo"
 mkdir -p -- "$MOCK_REPO/skills"
 cp -RPp -- "$INSTALL_SH" "$MOCK_REPO/install.sh"
-cp -RPp -- "$SOURCE_SKILL" "$MOCK_REPO/skills/dialectica"
+cp -RPp -- "$SOURCE_SKILL" "$MOCK_REPO/skills/antilogia"
 SELF_HOME="$TMP_ROOT/self_destruct_home"
 mkdir -p -- "$SELF_HOME/.claude"
 ln -s -- "$MOCK_REPO/skills" "$SELF_HOME/.claude/skills"
 assert_exit_code 2 "$MOCK_REPO/install.sh" --target claude --home "$SELF_HOME"
-assert_file "$MOCK_REPO/skills/dialectica/SKILL.md"
-assert_file "$MOCK_REPO/skills/dialectica/scripts/decision_log.py"
+assert_file "$MOCK_REPO/skills/antilogia/SKILL.md"
+assert_file "$MOCK_REPO/skills/antilogia/scripts/decision_log.py"
 
 echo "ALL INSTALL TESTS PASSED"
