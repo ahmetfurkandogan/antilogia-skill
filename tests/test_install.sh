@@ -4,7 +4,8 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 
-TMP_ROOT="$(mktemp -d)"
+BASE_TMP="${TMPDIR:-/tmp}"
+TMP_ROOT="$(mktemp -d "${BASE_TMP%/}/dialectica-test.XXXXXX")"
 cleanup() {
   rm -rf -- "$TMP_ROOT"
 }
@@ -152,6 +153,8 @@ assert_exit_code 2 "$INSTALL_SH" --target all --home ".."
 assert_exit_code 2 "$INSTALL_SH" --target all --home "-foo"
 ln -s / "$TMP_ROOT/root_link"
 assert_exit_code 2 "$INSTALL_SH" --target claude --home "$TMP_ROOT/root_link"
+ln -s "$TMP_ROOT/nonexistent_home_target" "$TMP_ROOT/dangling_home_link"
+assert_exit_code 2 "$INSTALL_SH" --target claude --home "$TMP_ROOT/dangling_home_link"
 assert_exit_code 0 "$INSTALL_SH" --help
 
 echo "9. Testing self-destruction guard (symlinked parent to repo skills)..."

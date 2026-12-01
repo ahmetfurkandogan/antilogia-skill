@@ -102,6 +102,11 @@ if [[ -z "$TARGET_HOME" || "$TARGET_HOME" == "/" ]]; then
   exit 2
 fi
 
+if [[ -L "$TARGET_HOME" && ! -e "$TARGET_HOME" ]]; then
+  echo "Error: --home '$TARGET_HOME' is a dangling symlink." >&2
+  exit 2
+fi
+
 if [[ -e "$TARGET_HOME" ]]; then
   if [[ ! -d "$TARGET_HOME" ]]; then
     echo "Error: --home '$TARGET_HOME' exists and is not a directory." >&2

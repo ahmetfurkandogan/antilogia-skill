@@ -1,7 +1,7 @@
 # Dialectica — Design Specification
 
 **Date:** 2026-12-01  
-**Status:** Draft (Pending Approval)  
+**Status:** Approved  
 **Target Repository:** `/Users/a.furkan/dialectica`
 
 ---

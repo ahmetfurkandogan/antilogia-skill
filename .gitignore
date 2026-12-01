@@ -1,4 +1,4 @@
 .superpowers/
 __pycache__/
 *.pyc
-.dialectica-session*.json
+.dialectica-*.json

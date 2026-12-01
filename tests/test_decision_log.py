@@ -1,6 +1,7 @@
 import contextlib
 import io
 import json
+import os
 import re
 import sys
 import tempfile
@@ -687,6 +688,126 @@ class TestDecisionLog(unittest.TestCase):
         escaped = sanitize_md_cell(r"a\|b")
         self.assertEqual(escaped, r"a\\\|b")
         self.assertEqual(re.findall(r"(?<!\\)(?:\\\\)*\|", f"| {escaped} |"), ["|", "|"])
+        # C1 control chars, line/paragraph separators, and BiDi overrides are stripped
+        bidi_c1 = "safe\u0085\u009f\u2028\u2029\u202a\u202e\u2066\u2069text"
+        self.assertEqual(sanitize_md_cell(bidi_c1), "safetext")
+
+    def test_cli_rejects_blank_out_dir_and_blank_session(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            session_path = root / "session.json"
+            self._create_complete_session(session_path)
+
+            for blank in ("", "   "):
+                with contextlib.redirect_stderr(io.StringIO()):
+                    self.assertEqual(
+                        main(
+                            [
+                                "init",
+                                "--topic",
+                                "Blank Out Dir",
+                                "--options",
+                                "Opt A",
+                                "Opt B",
+                                "--out-dir",
+                                blank,
+                            ]
+                        ),
+                        2,
+                    )
+                    self.assertEqual(
+                        main(
+                            [
+                                "init",
+                                "--topic",
+                                "Blank Session",
+                                "--options",
+                                "Opt A",
+                                "Opt B",
+                                "--session",
+                                blank,
+                            ]
+                        ),
+                        2,
+                    )
+                    self.assertEqual(main(["validate", "--session", blank]), 2)
+                    self.assertEqual(
+                        main(
+                            [
+                                "record",
+                                "--session",
+                                blank,
+                                "--stage",
+                                "FRAME",
+                                "--json",
+                                json.dumps(_valid_frame()),
+                            ]
+                        ),
+                        2,
+                    )
+                    self.assertEqual(
+                        main(
+                            [
+                                "render",
+                                "--session",
+                                str(session_path),
+                                "--out-dir",
+                                blank,
+                                "--chosen",
+                                "LiteLLM Proxy",
+                                "--rationale",
+                                "Valid rationale",
+                                "--revisit",
+                                "Valid trigger",
+                            ]
+                        ),
+                        2,
+                    )
+                    self.assertEqual(
+                        main(
+                            [
+                                "render",
+                                "--session",
+                                blank,
+                                "--out-dir",
+                                str(root / "decisions"),
+                                "--chosen",
+                                "LiteLLM Proxy",
+                                "--rationale",
+                                "Valid rationale",
+                                "--revisit",
+                                "Valid trigger",
+                            ]
+                        ),
+                        2,
+                    )
+
+    @unittest.skipUnless(hasattr(os, "mkfifo"), "os.mkfifo unavailable")
+    def test_fifo_rejected_without_hanging(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            fifo_path = root / "pipe.json"
+            os.mkfifo(fifo_path)
+
+            session_path = root / "session.json"
+            init_session("FIFO Test", ["Opt A", "Opt B"], session_path)
+
+            with contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(main(["validate", "--session", str(fifo_path)]), 2)
+                self.assertEqual(
+                    main(
+                        [
+                            "record",
+                            "--session",
+                            str(session_path),
+                            "--stage",
+                            "FRAME",
+                            "--json-file",
+                            str(fifo_path),
+                        ]
+                    ),
+                    2,
+                )
 
     def test_render_blocks_incomplete_session_and_writes_no_files(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:

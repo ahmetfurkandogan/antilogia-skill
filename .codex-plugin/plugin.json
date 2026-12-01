@@ -2,5 +2,8 @@
   "name": "dialectica",
   "version": "0.1.0",
   "description": "Anti-sycophancy architectural decision reviewer enforcing a 5-stage dialectical gate (FRAME, INTERROGATE, STEELMAN, RISK_SCAN, VERDICT) and structured Pros & Cons ADR output.",
+  "author": {
+    "name": "Dialectica Contributors"
+  },
   "skills": "./skills"
 }

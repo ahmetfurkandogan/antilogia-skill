@@ -42,8 +42,10 @@ _TURKISH_CHAR_MAP = str.maketrans(
 )
 _ADR_FILENAME_RE = re.compile(r"^(\d+)-.*\.md$")
 _COLLAPSE_BREAKS_RE = re.compile(r"[\r\n\t]+")
-_CONTROL_CHARS_RE = re.compile(r"[\x00-\x1f\x7f]")
-_PROSE_CONTROL_CHARS_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
+_CONTROL_CHARS_RE = re.compile(r"[\x00-\x1f\x7f\u0080-\u009f\u2028\u2029\u202a-\u202e\u2066-\u2069]")
+_PROSE_CONTROL_CHARS_RE = re.compile(
+    r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\u0080-\u009f\u2028\u2029\u202a-\u202e\u2066-\u2069]"
+)
 _DOMAIN_LABELS: dict[str, str] = {
     "architecture": "Architecture",
     "security": "Security",
@@ -203,7 +205,7 @@ def _write_json_no_symlink(session_path: Path, payload: dict[str, Any]) -> None:
 
 def _read_json_no_symlink(json_path: Path) -> dict[str, Any]:
     _assert_safe_target(json_path)
-    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
     try:
         fd = os.open(json_path, flags)
     except OSError as exc:
@@ -447,7 +449,7 @@ def _sanitize_prose(text: str) -> str:
 
 
 def sanitize_md_cell(text: str) -> str:
-    """Strip ASCII control chars, collapse newlines/tabs to spaces, and escape backslashes and pipes."""
+    """Strip control and BiDi chars, collapse newlines/tabs to spaces, and escape backslashes and pipes."""
     return _sanitize_inline(text).replace("\\", "\\\\").replace("|", "\\|")
 
 
@@ -612,6 +614,12 @@ def render_session(session_path: Path, out_dir: Path, verdict: dict[str, Any]) -
     return output_path, adr_number
 
 
+def _parse_non_blank_path(raw: str) -> Path:
+    if not raw or not raw.strip():
+        raise argparse.ArgumentTypeError("Path argument must not be blank")
+    return Path(raw)
+
+
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="decision_log.py",
@@ -629,19 +637,19 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     init_parser.add_argument(
         "--out-dir",
-        type=Path,
+        type=_parse_non_blank_path,
         default=Path("."),
         help="Output directory for default session file (default: current directory).",
     )
     init_parser.add_argument(
         "--session",
-        type=Path,
+        type=_parse_non_blank_path,
         default=None,
         help="Session JSON file path (default: <out-dir>/.dialectica-<slug>.json).",
     )
 
     record_parser = subparsers.add_parser("record", help="Record a dialectical stage.")
-    record_parser.add_argument("--session", required=True, type=Path, help="Session JSON file path.")
+    record_parser.add_argument("--session", required=True, type=_parse_non_blank_path, help="Session JSON file path.")
     record_parser.add_argument(
         "--stage",
         required=True,
@@ -659,21 +667,21 @@ def _build_parser() -> argparse.ArgumentParser:
         "--json-file",
         "--data-file",
         dest="json_file",
-        type=Path,
+        type=_parse_non_blank_path,
         help="Path to JSON file containing stage payload.",
     )
 
     validate_parser = subparsers.add_parser("validate", help="Validate session completeness and schemas.")
-    validate_parser.add_argument("--session", required=True, type=Path, help="Session JSON file path.")
+    validate_parser.add_argument("--session", required=True, type=_parse_non_blank_path, help="Session JSON file path.")
 
     render_parser = subparsers.add_parser(
         "render",
         help="Validate session and render numbered ADR Markdown.",
     )
-    render_parser.add_argument("--session", required=True, type=Path, help="Session JSON file path.")
+    render_parser.add_argument("--session", required=True, type=_parse_non_blank_path, help="Session JSON file path.")
     render_parser.add_argument(
         "--out-dir",
-        type=Path,
+        type=_parse_non_blank_path,
         default=Path("docs/decisions"),
         help="Output directory for numbered ADR Markdown (default: docs/decisions).",
     )

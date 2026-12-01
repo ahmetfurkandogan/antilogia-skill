@@ -31,8 +31,8 @@
 
 ## File Structure
 
-- `skills/dialectica/scripts/decision_log.py` — CLI & library: session initialization, stage validation, ADR numbering, Markdown renderer, standalone HTML renderer.
-- `tests/test_decision_log.py` — `unittest` suite covering state machine, validation gates, slug sanitization, ADR numbering, Markdown/HTML rendering, and XSS escaping.
+- `skills/dialectica/scripts/decision_log.py` — CLI & library: session initialization, stage validation, ADR numbering, and pure Markdown renderer.
+- `tests/test_decision_log.py` — `unittest` suite covering state machine, validation gates, slug sanitization, ADR numbering, Markdown rendering, and table-cell/symlink hardening.
 - `skills/dialectica/references/domains.md` — Blind-spot interrogation checklists for Architecture, Security, Deployment, Cost, and Lock-in/Maintenance.
 - `skills/dialectica/references/fallacies.md` — Engineering decision fallacy catalog with detection cues and counter-questions.
 - `skills/dialectica/SKILL.md` — Cross-platform Agent Skill frontmatter + `<HARD-GATE>` 5-stage dialectical protocol referencing `references/` and `scripts/decision_log.py`.
