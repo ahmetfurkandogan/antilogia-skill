@@ -1,0 +1,353 @@
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+SCRIPTS_DIR = Path(__file__).resolve().parent.parent / "skills" / "dialectica" / "scripts"
+if str(SCRIPTS_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS_DIR))
+
+from decision_log import (  # noqa: E402
+    REQUIRED_STAGES,
+    RISK_DOMAINS,
+    init_session,
+    main,
+    next_adr_number,
+    record_stage,
+    slugify,
+    validate_session,
+)
+
+
+def _valid_frame() -> dict:
+    return {
+        "constraints": ["Team size is 3 engineers", "Zero external SaaS egress allowed"],
+        "initial_leaning": "LiteLLM Proxy",
+        "success_criteria": "Sub-100ms gateway overhead and clean multi-provider fallback",
+    }
+
+
+def _valid_interrogate() -> dict:
+    return {
+        "qa": [
+            {
+                "question": "What happens when the proxy itself becomes a single point of failure?",
+                "answer": "Deploy 2 replicas behind health-checked internal LB with local timeout fallback.",
+            }
+        ],
+        "detected_fallacies": ["Hype-Driven Development"],
+    }
+
+
+def _valid_steelman() -> dict:
+    return {
+        "counter_case": "Direct Ollama avoids a central proxy SPOF and simplifies local GPU scheduling.",
+        "pre_mortem_6m": "In 6 months, custom routing patches fork upstream LiteLLM and break upgrades.",
+    }
+
+
+def _valid_risk_scan(options: list[str]) -> dict:
+    scores = {}
+    pros_cons = {}
+    for opt in options:
+        scores[opt] = {
+            domain: {"score": 3, "note": f"{opt} moderate risk on {domain}"}
+            for domain in RISK_DOMAINS
+        }
+        pros_cons[opt] = {
+            "pros": [f"{opt} pro 1"],
+            "cons": [f"{opt} con 1"],
+        }
+    return {"scores": scores, "pros_cons": pros_cons}
+
+
+class TestDecisionLog(unittest.TestCase):
+    def test_slugify_turkish_and_traversal(self) -> None:
+        self.assertEqual(
+            slugify("../LiteLLM vs Ollama: Güvenlik & Maliyet?"),
+            "litellm-vs-ollama-guvenlik-maliyet",
+        )
+        self.assertEqual(
+            slugify("Çağrı İşlemi Şüpheli Öç Üzüm"),
+            "cagri-islemi-supheli-oc-uzum",
+        )
+        self.assertEqual(slugify("Café Crème & Naïve"), "cafe-creme-naive")
+        self.assertEqual(slugify("../../"), "decision")
+        self.assertEqual(slugify("..."), "decision")
+        self.assertEqual(slugify("   "), "decision")
+        self.assertRegex(slugify("a/../../../b?c=1"), r"^[a-z0-9-]+$")
+
+    def test_next_adr_number(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            out_dir = Path(tmpdir) / "adrs"
+            self.assertEqual(next_adr_number(out_dir), 1)
+            out_dir.mkdir()
+            self.assertEqual(next_adr_number(out_dir), 1)
+            (out_dir / "notes.md").write_text("ignore", encoding="utf-8")
+            (out_dir / "001-first.md").write_text("# 1", encoding="utf-8")
+            (out_dir / "003-third.md").write_text("# 3", encoding="utf-8")
+            self.assertEqual(next_adr_number(out_dir), 4)
+
+    def test_init_rejects_fewer_than_two_options_and_invalid_options(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            session_path = Path(tmpdir) / "session.json"
+            rc = main(
+                [
+                    "init",
+                    "--topic",
+                    "Only One",
+                    "--options",
+                    "Ollama",
+                    "--session",
+                    str(session_path),
+                ]
+            )
+            self.assertEqual(rc, 2)
+            self.assertFalse(session_path.exists())
+
+            with self.assertRaises(ValueError):
+                init_session("Topic", ["Ollama", "   "], session_path)
+            with self.assertRaises(ValueError):
+                init_session("Topic", ["Ollama", "Ollama"], session_path)
+            with self.assertRaises(ValueError):
+                init_session("Topic", ["Ollama", "ollama"], session_path)
+            with self.assertRaises(ValueError):
+                init_session("   ", ["Ollama", "LiteLLM"], session_path)
+
+    def test_init_and_record_reject_symlink_targets(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            real_target = root / "real.json"
+            real_target.write_text("{}", encoding="utf-8")
+            symlink_session = root / "link.json"
+            symlink_session.symlink_to(real_target)
+
+            with self.assertRaises(ValueError):
+                init_session("Test Topic", ["Option A", "Option B"], symlink_session)
+            self.assertEqual(
+                main(
+                    [
+                        "init",
+                        "--topic",
+                        "Test Topic",
+                        "--options",
+                        "Option A",
+                        "Option B",
+                        "--session",
+                        str(symlink_session),
+                    ]
+                ),
+                2,
+            )
+
+            # Symlink parent directory also rejected
+            real_dir = root / "real_dir"
+            real_dir.mkdir()
+            link_dir = root / "link_dir"
+            link_dir.symlink_to(real_dir)
+            with self.assertRaises(ValueError):
+                init_session("Test Topic", ["Option A", "Option B"], link_dir / "s.json")
+
+            # Valid session replaced by symlink before record_stage is rejected
+            valid_session = root / "valid.json"
+            init_session("Test Topic", ["Option A", "Option B"], valid_session)
+            valid_session.unlink()
+            valid_session.symlink_to(real_target)
+            with self.assertRaises(ValueError):
+                record_stage(valid_session, "FRAME", _valid_frame())
+            self.assertEqual(real_target.read_text(encoding="utf-8"), "{}")
+
+    def test_validate_fails_when_stages_missing(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            session_path = Path(tmpdir) / "session.json"
+            session = init_session("LiteLLM vs Ollama", ["LiteLLM Proxy", "Ollama"], session_path)
+            valid, missing, errors = validate_session(session)
+            self.assertFalse(valid)
+            self.assertEqual(missing, list(REQUIRED_STAGES))
+            self.assertEqual(errors, [])
+
+            rc = main(["validate", "--session", str(session_path)])
+            self.assertEqual(rc, 2)
+
+            rc_missing_file = main(["validate", "--session", str(Path(tmpdir) / "nope.json")])
+            self.assertEqual(rc_missing_file, 2)
+
+    def test_record_stage_validates_risk_scan_domains_types_and_bounds(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            session_path = Path(tmpdir) / "session.json"
+            options = ["LiteLLM Proxy", "Ollama"]
+            init_session("LiteLLM vs Ollama", options, session_path)
+
+            # Missing domain ("security")
+            bad_missing_domain = _valid_risk_scan(options)
+            del bad_missing_domain["scores"]["LiteLLM Proxy"]["security"]
+            with self.assertRaises(ValueError):
+                record_stage(session_path, "RISK_SCAN", bad_missing_domain)
+
+            # Score out of bounds (6 and 0)
+            bad_high = _valid_risk_scan(options)
+            bad_high["scores"]["Ollama"]["security"]["score"] = 6
+            with self.assertRaises(ValueError):
+                record_stage(session_path, "RISK_SCAN", bad_high)
+
+            bad_low = _valid_risk_scan(options)
+            bad_low["scores"]["Ollama"]["security"]["score"] = 0
+            with self.assertRaises(ValueError):
+                record_stage(session_path, "RISK_SCAN", bad_low)
+
+            # Boolean rejected as score (bool is subclass of int in Python)
+            bad_bool = _valid_risk_scan(options)
+            bad_bool["scores"]["Ollama"]["security"]["score"] = True
+            with self.assertRaises(ValueError):
+                record_stage(session_path, "RISK_SCAN", bad_bool)
+
+            bad_bool_false = _valid_risk_scan(options)
+            bad_bool_false["scores"]["Ollama"]["cost"]["score"] = False
+            with self.assertRaises(ValueError):
+                record_stage(session_path, "RISK_SCAN", bad_bool_false)
+
+            # Float / str rejected as score
+            bad_float = _valid_risk_scan(options)
+            bad_float["scores"]["Ollama"]["cost"]["score"] = 3.0
+            with self.assertRaises(ValueError):
+                record_stage(session_path, "RISK_SCAN", bad_float)
+
+            # Missing option in scores or pros_cons
+            bad_missing_opt = _valid_risk_scan(options)
+            del bad_missing_opt["scores"]["Ollama"]
+            with self.assertRaises(ValueError):
+                record_stage(session_path, "RISK_SCAN", bad_missing_opt)
+
+            bad_missing_pc = _valid_risk_scan(options)
+            del bad_missing_pc["pros_cons"]["Ollama"]
+            with self.assertRaises(ValueError):
+                record_stage(session_path, "RISK_SCAN", bad_missing_pc)
+
+            # Empty pros/cons list or blank string item rejected
+            bad_empty_pros = _valid_risk_scan(options)
+            bad_empty_pros["pros_cons"]["Ollama"]["pros"] = []
+            with self.assertRaises(ValueError):
+                record_stage(session_path, "RISK_SCAN", bad_empty_pros)
+
+            bad_blank_cons = _valid_risk_scan(options)
+            bad_blank_cons["pros_cons"]["Ollama"]["cons"] = ["   "]
+            with self.assertRaises(ValueError):
+                record_stage(session_path, "RISK_SCAN", bad_blank_cons)
+
+            # Record all 4 valid stages via Python & CLI
+            record_stage(session_path, "FRAME", _valid_frame())
+            interrogate_empty_fallacies = _valid_interrogate()
+            interrogate_empty_fallacies["detected_fallacies"] = []
+            record_stage(session_path, "INTERROGATE", interrogate_empty_fallacies)
+            record_stage(session_path, "STEELMAN", _valid_steelman())
+
+            rc_record = main(
+                [
+                    "record",
+                    "--session",
+                    str(session_path),
+                    "--stage",
+                    "RISK_SCAN",
+                    "--data",
+                    json.dumps(_valid_risk_scan(options)),
+                ]
+            )
+            self.assertEqual(rc_record, 0)
+
+            loaded = json.loads(session_path.read_text(encoding="utf-8"))
+            self.assertEqual(validate_session(loaded), (True, [], []))
+            self.assertEqual(main(["validate", "--session", str(session_path)]), 0)
+
+    def test_stage_schema_rejects_malformed_frame_interrogate_steelman(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            session_path = Path(tmpdir) / "session.json"
+            init_session("DB Choice", ["Postgres", "SQLite"], session_path)
+
+            # Unknown stage
+            with self.assertRaises(ValueError):
+                record_stage(session_path, "VERDICT", {})
+
+            # FRAME invalid cases
+            bad_frame = _valid_frame()
+            bad_frame["constraints"] = []
+            with self.assertRaises(ValueError):
+                record_stage(session_path, "FRAME", bad_frame)
+
+            bad_frame2 = _valid_frame()
+            bad_frame2["success_criteria"] = "   "
+            with self.assertRaises(ValueError):
+                record_stage(session_path, "FRAME", bad_frame2)
+
+            # INTERROGATE invalid cases
+            bad_interrogate = _valid_interrogate()
+            bad_interrogate["qa"] = [{"question": "Q", "answer": ""}]
+            with self.assertRaises(ValueError):
+                record_stage(session_path, "INTERROGATE", bad_interrogate)
+
+            # STEELMAN invalid cases
+            bad_steelman = _valid_steelman()
+            bad_steelman["pre_mortem_6m"] = ""
+            with self.assertRaises(ValueError):
+                record_stage(session_path, "STEELMAN", bad_steelman)
+
+            # CLI bad JSON
+            rc = main(
+                [
+                    "record",
+                    "--session",
+                    str(session_path),
+                    "--stage",
+                    "FRAME",
+                    "--data",
+                    "{not-json",
+                ]
+            )
+            self.assertEqual(rc, 2)
+
+    def test_record_via_data_file_dangling_symlink_and_tampered_validate(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            dangling = root / "dangling.json"
+            dangling.symlink_to(root / "does_not_exist.json")
+            with self.assertRaises(ValueError):
+                init_session("Topic", ["Opt A", "Opt B"], dangling)
+
+            session_path = root / "session.json"
+            init_session("Cache Choice", ["Redis", "Valkey"], session_path)
+
+            frame_file = root / "frame.json"
+            frame_file.write_text(json.dumps(_valid_frame()), encoding="utf-8")
+            self.assertEqual(
+                main(
+                    [
+                        "record",
+                        "--session",
+                        str(session_path),
+                        "--stage",
+                        "FRAME",
+                        "--data-file",
+                        str(frame_file),
+                    ]
+                ),
+                0,
+            )
+
+            record_stage(session_path, "INTERROGATE", _valid_interrogate())
+            record_stage(session_path, "STEELMAN", _valid_steelman())
+            record_stage(session_path, "RISK_SCAN", _valid_risk_scan(["Redis", "Valkey"]))
+
+            # Tamper score to boolean in JSON directly and confirm validate_session + CLI reject it
+            tampered = json.loads(session_path.read_text(encoding="utf-8"))
+            tampered["stages"]["RISK_SCAN"]["scores"]["Redis"]["security"]["score"] = True
+            session_path.write_text(json.dumps(tampered), encoding="utf-8")
+
+            valid, missing, errors = validate_session(tampered)
+            self.assertFalse(valid)
+            self.assertEqual(missing, [])
+            self.assertTrue(any("score must be an integer between 1 and 5" in e for e in errors))
+            self.assertEqual(main(["validate", "--session", str(session_path)]), 2)
+
+
+if __name__ == "__main__":
+    unittest.main()
