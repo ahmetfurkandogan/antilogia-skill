@@ -41,6 +41,16 @@ _TURKISH_CHAR_MAP = str.maketrans(
     }
 )
 _ADR_FILENAME_RE = re.compile(r"^(\d+)-.*\.md$")
+_COLLAPSE_BREAKS_RE = re.compile(r"[\r\n\t]+")
+_CONTROL_CHARS_RE = re.compile(r"[\x00-\x1f\x7f]")
+_PROSE_CONTROL_CHARS_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
+_DOMAIN_LABELS: dict[str, str] = {
+    "architecture": "Architecture",
+    "security": "Security",
+    "deployment": "Deployment",
+    "cost": "Cost",
+    "lock_in": "Lock-in",
+}
 
 
 def slugify(text: str) -> str:
@@ -60,7 +70,7 @@ def next_adr_number(out_dir: Path) -> int:
         return 1
     highest = 0
     for entry in out_dir.iterdir():
-        if not entry.is_file():
+        if entry.is_symlink() or not entry.is_file():
             continue
         match = _ADR_FILENAME_RE.match(entry.name)
         if match:
@@ -92,10 +102,7 @@ def _is_macos_root_symlink(path: Path) -> bool:
     return path.parent == Path("/") and path.resolve() == Path(f"/private{path}")
 
 
-def _assert_safe_target(target_path: Path) -> None:
-    abs_path = Path(os.path.abspath(target_path))
-    if abs_path.is_symlink():
-        raise ValueError(f"Refusing to access symlink path: {target_path}")
+def _assert_no_symlink_ancestors(abs_path: Path) -> None:
     for ancestor in abs_path.parents:
         if ancestor == Path("/"):
             continue
@@ -103,20 +110,51 @@ def _assert_safe_target(target_path: Path) -> None:
             if _is_macos_root_symlink(ancestor):
                 continue
             raise ValueError(f"Refusing to access symlink ancestor directory: {ancestor}")
+
+
+def _assert_safe_dir(dir_path: Path) -> None:
+    abs_dir = Path(os.path.abspath(dir_path))
+    if abs_dir.is_symlink():
+        raise ValueError(f"Refusing to access symlink directory: {dir_path}")
+    _assert_no_symlink_ancestors(abs_dir)
+    if abs_dir.exists() and not abs_dir.is_dir():
+        raise ValueError(f"Output directory path is not a directory: {dir_path}")
+
+
+def _assert_safe_target(target_path: Path) -> None:
+    abs_path = Path(os.path.abspath(target_path))
+    if abs_path.is_symlink():
+        raise ValueError(f"Refusing to access symlink path: {target_path}")
+    _assert_no_symlink_ancestors(abs_path)
     if abs_path.exists() and abs_path.is_dir():
         raise ValueError(f"Target path is a directory, expected a file: {target_path}")
 
 
-def _write_json_no_symlink(session_path: Path, payload: dict[str, Any]) -> None:
-    _assert_safe_target(session_path)
-    session_path.parent.mkdir(parents=True, exist_ok=True)
-    _assert_safe_target(session_path)
+def _write_text_no_symlink(
+    target_path: Path,
+    content: str,
+    *,
+    mode: int = 0o644,
+    base_dir: Path | None = None,
+) -> None:
+    """Atomically write text to target_path while rejecting symlinks and path escapes."""
+    if base_dir is not None:
+        _assert_safe_dir(base_dir)
+    _assert_safe_target(target_path)
+    target_path.parent.mkdir(parents=True, exist_ok=True)
+    _assert_safe_target(target_path)
 
-    serialized = json.dumps(payload, indent=2, ensure_ascii=False) + "\n"
-    tmp_path = session_path.parent / f".{session_path.name}.{os.getpid()}.{secrets.token_hex(6)}.tmp"
+    if base_dir is not None:
+        _assert_safe_dir(base_dir)
+        resolved_dir = base_dir.resolve()
+        resolved_target = target_path.resolve()
+        if resolved_target == resolved_dir or not resolved_target.is_relative_to(resolved_dir):
+            raise ValueError(f"Output path escapes output directory: {target_path}")
+
+    tmp_path = target_path.parent / f".{target_path.name}.{os.getpid()}.{secrets.token_hex(6)}.tmp"
     flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
     try:
-        fd = os.open(tmp_path, flags, 0o600)
+        fd = os.open(tmp_path, flags, mode)
     except OSError as exc:
         if exc.errno == errno.ELOOP:
             raise ValueError(f"Refusing to write through symlink: {tmp_path}") from exc
@@ -124,13 +162,20 @@ def _write_json_no_symlink(session_path: Path, payload: dict[str, Any]) -> None:
 
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as handle:
-            handle.write(serialized)
+            handle.write(content)
             handle.flush()
-        _assert_safe_target(session_path)
-        os.replace(tmp_path, session_path)
+        _assert_safe_target(target_path)
+        if base_dir is not None:
+            _assert_safe_dir(base_dir)
+        os.replace(tmp_path, target_path)
     except BaseException:
         tmp_path.unlink(missing_ok=True)
         raise
+
+
+def _write_json_no_symlink(session_path: Path, payload: dict[str, Any]) -> None:
+    serialized = json.dumps(payload, indent=2, ensure_ascii=False) + "\n"
+    _write_text_no_symlink(session_path, serialized, mode=0o600)
 
 
 def _read_json_no_symlink(json_path: Path) -> dict[str, Any]:
@@ -364,6 +409,185 @@ def validate_session(session: dict[str, Any]) -> tuple[bool, list[str], list[str
     return valid, missing_stages, errors
 
 
+def _sanitize_inline(text: str) -> str:
+    if not isinstance(text, str):
+        raise ValueError("Text value must be a string")
+    collapsed = _COLLAPSE_BREAKS_RE.sub(" ", text)
+    return _CONTROL_CHARS_RE.sub("", collapsed).strip()
+
+
+def _sanitize_prose(text: str) -> str:
+    if not isinstance(text, str):
+        raise ValueError("Text value must be a string")
+    normalized = text.replace("\r\n", "\n").replace("\r", "\n").replace("\t", " ")
+    return _PROSE_CONTROL_CHARS_RE.sub("", normalized).strip()
+
+
+def sanitize_md_cell(text: str) -> str:
+    """Strip ASCII control chars, collapse newlines/tabs to spaces, and escape pipes."""
+    return _sanitize_inline(text).replace("|", "\\|")
+
+
+def _validate_verdict(verdict: Any, options: list[str]) -> dict[str, str]:
+    if not isinstance(verdict, dict):
+        raise ValueError("Verdict must be an object")
+
+    raw_chosen = verdict.get("chosen")
+    if not _is_non_empty_str(raw_chosen):
+        raise ValueError("Verdict chosen option must be a non-empty string")
+    chosen = raw_chosen.strip()
+    if chosen not in options and chosen != "Defer":
+        allowed = ", ".join([*options, "Defer"])
+        raise ValueError(f"Chosen option {chosen!r} must match one of: {allowed}")
+
+    raw_rationale = verdict.get("rationale")
+    if not _is_non_empty_str(raw_rationale):
+        raise ValueError("Verdict rationale must be a non-empty string")
+
+    raw_revisit = verdict.get("revisit")
+    if not _is_non_empty_str(raw_revisit):
+        raise ValueError("Verdict revisit trigger must be a non-empty string")
+
+    return {
+        "chosen": chosen,
+        "rationale": _sanitize_prose(raw_rationale),
+        "revisit": _sanitize_prose(raw_revisit),
+    }
+
+
+def _assert_valid_session(session: dict[str, Any]) -> None:
+    valid, missing, errors = validate_session(session)
+    if not valid:
+        details: list[str] = []
+        if missing:
+            details.append(f"missing stages: {', '.join(missing)}")
+        if errors:
+            details.extend(errors)
+        raise ValueError(f"Session is incomplete or invalid ({'; '.join(details)})")
+
+
+def render_markdown(session: dict[str, Any], adr_number: int, verdict: dict[str, Any]) -> str:
+    """Render a validated Dialectica session and verdict into pure ADR Markdown."""
+    if not _is_strict_int(adr_number) or adr_number < 1:
+        raise ValueError("ADR number must be a positive integer")
+
+    _assert_valid_session(session)
+
+    options: list[str] = session["options"]
+    clean_verdict = _validate_verdict(verdict, options)
+    stages = session["stages"]
+    frame = stages["FRAME"]
+    interrogate = stages["INTERROGATE"]
+    steelman = stages["STEELMAN"]
+    risk_scan = stages["RISK_SCAN"]
+
+    date_str = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    status = "Deferred" if clean_verdict["chosen"] == "Defer" else "Accepted"
+    topic = _sanitize_inline(session["topic"])
+
+    lines: list[str] = [
+        f"# ADR-{adr_number:03d}: {topic}",
+        "",
+        f"- **Date:** {date_str}",
+        f"- **Status:** {status}",
+        f"- **Chosen Option:** {_sanitize_inline(clean_verdict['chosen'])}",
+        f"- **Options Considered:** {', '.join(_sanitize_inline(opt) for opt in options)}",
+        f"- **Initial Leaning:** {_sanitize_inline(frame['initial_leaning'])}",
+        "",
+        "## Decision Summary",
+        "",
+        clean_verdict["rationale"],
+        "",
+        f"**Success Criteria:** {_sanitize_inline(frame['success_criteria'])}",
+        "",
+        "## Constraints",
+        "",
+    ]
+    for constraint in frame["constraints"]:
+        lines.append(f"- {_sanitize_inline(constraint)}")
+
+    lines.extend(
+        [
+            "",
+            "## Pros & Cons",
+            "",
+            "| Option | Pros | Cons |",
+            "| --- | --- | --- |",
+        ]
+    )
+    for opt in options:
+        pc = risk_scan["pros_cons"][opt]
+        pros_text = "; ".join(sanitize_md_cell(item) for item in pc["pros"])
+        cons_text = "; ".join(sanitize_md_cell(item) for item in pc["cons"])
+        lines.append(f"| {sanitize_md_cell(opt)} | {pros_text} | {cons_text} |")
+
+    lines.extend(
+        [
+            "",
+            "## Steelman & 6-Month Pre-Mortem",
+            "",
+            "### Counter-Case (Steelman)",
+            "",
+            _sanitize_prose(steelman["counter_case"]),
+            "",
+            "### 6-Month Pre-Mortem",
+            "",
+            _sanitize_prose(steelman["pre_mortem_6m"]),
+            "",
+            "## 5-Dimension Risk Matrix",
+            "",
+            "| Dimension | " + " | ".join(f"{sanitize_md_cell(opt)} (Score & Note)" for opt in options) + " |",
+            "| --- | " + " | ".join("---" for _ in options) + " |",
+        ]
+    )
+    for domain in RISK_DOMAINS:
+        label = _DOMAIN_LABELS.get(domain, domain)
+        cells: list[str] = []
+        for opt in options:
+            entry = risk_scan["scores"][opt][domain]
+            cells.append(f"**{entry['score']}/5** — {sanitize_md_cell(entry['note'])}")
+        lines.append(f"| {sanitize_md_cell(label)} | " + " | ".join(cells) + " |")
+
+    lines.extend(["", "## Detected Fallacies", ""])
+    fallacies = interrogate["detected_fallacies"]
+    if fallacies:
+        for fallacy in fallacies:
+            lines.append(f"- {_sanitize_inline(fallacy)}")
+    else:
+        lines.append("- None detected.")
+
+    lines.extend(["", "## Interrogation Log", ""])
+    for idx, item in enumerate(interrogate["qa"], start=1):
+        lines.append(f"{idx}. **Q:** {_sanitize_inline(item['question'])}")
+        lines.append(f"   **A:** {_sanitize_inline(item['answer'])}")
+
+    lines.extend(
+        [
+            "",
+            "## Reversal Triggers",
+            "",
+            clean_verdict["revisit"],
+            "",
+        ]
+    )
+    return "\n".join(lines)
+
+
+def render_session(session_path: Path, out_dir: Path, verdict: dict[str, Any]) -> tuple[Path, int]:
+    """Validate a session, render ADR Markdown, and atomically write NNN-<slug>.md."""
+    session = _read_json_no_symlink(session_path)
+    _assert_valid_session(session)
+    _validate_verdict(verdict, session["options"])
+    _assert_safe_dir(out_dir)
+
+    adr_number = next_adr_number(out_dir)
+    slug = slugify(session["topic"])
+    output_path = out_dir / f"{adr_number:03d}-{slug}.md"
+    markdown = render_markdown(session, adr_number, verdict)
+    _write_text_no_symlink(output_path, markdown, mode=0o644, base_dir=out_dir)
+    return output_path, adr_number
+
+
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="decision_log.py",
@@ -418,6 +642,29 @@ def _build_parser() -> argparse.ArgumentParser:
     validate_parser = subparsers.add_parser("validate", help="Validate session completeness and schemas.")
     validate_parser.add_argument("--session", required=True, type=Path, help="Session JSON file path.")
 
+    render_parser = subparsers.add_parser(
+        "render",
+        help="Validate session and render numbered ADR Markdown.",
+    )
+    render_parser.add_argument("--session", required=True, type=Path, help="Session JSON file path.")
+    render_parser.add_argument(
+        "--out-dir",
+        type=Path,
+        default=Path("docs/decisions"),
+        help="Output directory for numbered ADR Markdown (default: docs/decisions).",
+    )
+    render_parser.add_argument(
+        "--chosen",
+        required=True,
+        help="Chosen option (must match a session option or 'Defer').",
+    )
+    render_parser.add_argument("--rationale", required=True, help="Decision rationale summary.")
+    render_parser.add_argument(
+        "--revisit",
+        required=True,
+        help="Reversal triggers / when to revisit this decision.",
+    )
+
     return parser
 
 
@@ -465,6 +712,16 @@ def main(argv: list[str] | None = None) -> int:
             result = {"valid": valid, "missing_stages": missing, "errors": errors}
             print(json.dumps(result))
             return 0 if valid else 2
+
+        if args.command == "render":
+            verdict = {
+                "chosen": args.chosen,
+                "rationale": args.rationale,
+                "revisit": args.revisit,
+            }
+            output_path, adr_number = render_session(args.session, args.out_dir, verdict)
+            print(json.dumps({"status": "rendered", "adr_number": adr_number, "path": str(output_path)}))
+            return 0
     except (ValueError, OSError, json.JSONDecodeError, RecursionError) as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 2

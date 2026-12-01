@@ -17,6 +17,8 @@ from decision_log import (  # noqa: E402
     main,
     next_adr_number,
     record_stage,
+    render_markdown,
+    sanitize_md_cell,
     slugify,
     validate_session,
 )
@@ -661,6 +663,364 @@ class TestDecisionLog(unittest.TestCase):
             self.assertEqual(stdout_data["status"], "initialized")
             self.assertEqual(stdout_data["slug"], "litellm-vs-ollama-guvenlik")
             self.assertEqual(Path(stdout_data["session"]), expected_path)
+
+    def _create_complete_session(
+        self,
+        session_path: Path,
+        topic: str = "LiteLLM vs Ollama",
+        options: list[str] | None = None,
+    ) -> dict:
+        opts = options or ["LiteLLM Proxy", "Ollama"]
+        init_session(topic, opts, session_path)
+        record_stage(session_path, "FRAME", _valid_frame())
+        record_stage(session_path, "INTERROGATE", _valid_interrogate())
+        record_stage(session_path, "STEELMAN", _valid_steelman())
+        return record_stage(session_path, "RISK_SCAN", _valid_risk_scan(opts))
+
+    def test_sanitize_md_cell(self) -> None:
+        self.assertEqual(sanitize_md_cell("a | b\nc"), "a \\| b c")
+        self.assertEqual(sanitize_md_cell("col1\tcol2\r\ncol3"), "col1 col2 col3")
+        self.assertEqual(sanitize_md_cell("x\x00y\x07z\x1b[31m\x7fw"), "xyz[31mw")
+        self.assertEqual(sanitize_md_cell("left|mid|right\n\nnext"), "left\\|mid\\|right next")
+        self.assertEqual(sanitize_md_cell("   \x00\n\t  "), "")
+
+    def test_render_blocks_incomplete_session_and_writes_no_files(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            session_path = root / "session.json"
+            out_dir = root / "decisions"
+            out_dir.mkdir()
+
+            init_session("LiteLLM vs Ollama", ["LiteLLM Proxy", "Ollama"], session_path)
+            record_stage(session_path, "FRAME", _valid_frame())
+            record_stage(session_path, "INTERROGATE", _valid_interrogate())
+            record_stage(session_path, "STEELMAN", _valid_steelman())
+            # Missing RISK_SCAN
+
+            rc = main(
+                [
+                    "render",
+                    "--session",
+                    str(session_path),
+                    "--out-dir",
+                    str(out_dir),
+                    "--chosen",
+                    "LiteLLM Proxy",
+                    "--rationale",
+                    "Need centralized routing.",
+                    "--revisit",
+                    "Revisit if latency exceeds 100ms.",
+                ]
+            )
+            self.assertEqual(rc, 2)
+            self.assertEqual(list(out_dir.iterdir()), [])
+
+            # Also verify non-existent out_dir is not created when session is incomplete
+            absent_out_dir = root / "absent_decisions"
+            rc2 = main(
+                [
+                    "render",
+                    "--session",
+                    str(session_path),
+                    "--out-dir",
+                    str(absent_out_dir),
+                    "--chosen",
+                    "LiteLLM Proxy",
+                    "--rationale",
+                    "Need centralized routing.",
+                    "--revisit",
+                    "Revisit if latency exceeds 100ms.",
+                ]
+            )
+            self.assertEqual(rc2, 2)
+            self.assertFalse(absent_out_dir.exists())
+
+    def test_render_creates_numbered_adr_markdown_and_increments(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            session_path = root / "session.json"
+            out_dir = root / "decisions"
+            self._create_complete_session(session_path)
+
+            buf1 = io.StringIO()
+            with contextlib.redirect_stdout(buf1):
+                rc1 = main(
+                    [
+                        "render",
+                        "--session",
+                        str(session_path),
+                        "--out-dir",
+                        str(out_dir),
+                        "--chosen",
+                        "LiteLLM Proxy",
+                        "--rationale",
+                        "Unified auth and provider fallback outweigh proxy ops cost.",
+                        "--revisit",
+                        "Revisit if single-model local inference becomes sufficient.",
+                    ]
+                )
+            self.assertEqual(rc1, 0)
+            adr1 = out_dir / "001-litellm-vs-ollama.md"
+            self.assertTrue(adr1.is_file())
+            stdout1 = json.loads(buf1.getvalue())
+            self.assertEqual(Path(stdout1["path"]), adr1)
+            self.assertEqual(stdout1["adr_number"], 1)
+
+            content1 = adr1.read_text(encoding="utf-8")
+            self.assertIn("## Pros & Cons", content1)
+            self.assertIn("## Steelman & 6-Month Pre-Mortem", content1)
+            self.assertIn("## 5-Dimension Risk Matrix", content1)
+            self.assertIn("## Reversal Triggers", content1)
+            self.assertIn("LiteLLM Proxy", content1)
+            self.assertNotIn("<br", content1.lower())
+            self.assertNotIn("<div", content1.lower())
+            self.assertNotIn("<script", content1.lower())
+
+            # Second render auto-increments to 002-<slug>.md and supports "Defer"
+            buf2 = io.StringIO()
+            with contextlib.redirect_stdout(buf2):
+                rc2 = main(
+                    [
+                        "render",
+                        "--session",
+                        str(session_path),
+                        "--out-dir",
+                        str(out_dir),
+                        "--chosen",
+                        "Defer",
+                        "--rationale",
+                        "Wait for benchmark results before committing.",
+                        "--revisit",
+                        "Revisit after 2-week load test.",
+                    ]
+                )
+            self.assertEqual(rc2, 0)
+            adr2 = out_dir / "002-litellm-vs-ollama.md"
+            self.assertTrue(adr2.is_file())
+            stdout2 = json.loads(buf2.getvalue())
+            self.assertEqual(Path(stdout2["path"]), adr2)
+            self.assertEqual(stdout2["adr_number"], 2)
+            content2 = adr2.read_text(encoding="utf-8")
+            self.assertIn("Deferred", content2)
+
+    def test_render_rejects_blank_or_invalid_chosen_and_blank_verdict_fields(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            session_path = root / "session.json"
+            out_dir = root / "decisions"
+            self._create_complete_session(session_path)
+
+            for bad_chosen in ("", "   ", "vLLM", "litellm proxy"):
+                rc = main(
+                    [
+                        "render",
+                        "--session",
+                        str(session_path),
+                        "--out-dir",
+                        str(out_dir),
+                        "--chosen",
+                        bad_chosen,
+                        "--rationale",
+                        "Valid rationale",
+                        "--revisit",
+                        "Valid trigger",
+                    ]
+                )
+                self.assertEqual(rc, 2, f"Expected exit 2 for --chosen={bad_chosen!r}")
+            self.assertFalse(out_dir.exists())
+
+            # Blank rationale / revisit also rejected
+            self.assertEqual(
+                main(
+                    [
+                        "render",
+                        "--session",
+                        str(session_path),
+                        "--out-dir",
+                        str(out_dir),
+                        "--chosen",
+                        "LiteLLM Proxy",
+                        "--rationale",
+                        "   ",
+                        "--revisit",
+                        "Valid trigger",
+                    ]
+                ),
+                2,
+            )
+            self.assertEqual(
+                main(
+                    [
+                        "render",
+                        "--session",
+                        str(session_path),
+                        "--out-dir",
+                        str(out_dir),
+                        "--chosen",
+                        "LiteLLM Proxy",
+                        "--rationale",
+                        "Valid rationale",
+                        "--revisit",
+                        "",
+                    ]
+                ),
+                2,
+            )
+            self.assertFalse(out_dir.exists())
+
+    def test_render_rejects_symlinks_and_sanitizes_markdown_tables(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            session_path = root / "session.json"
+            self._create_complete_session(session_path)
+
+            # 1. Symlinked out_dir rejected with exit 2 and writes nothing
+            real_dir = root / "real_dir"
+            real_dir.mkdir()
+            link_dir = root / "link_dir"
+            link_dir.symlink_to(real_dir)
+            self.assertEqual(
+                main(
+                    [
+                        "render",
+                        "--session",
+                        str(session_path),
+                        "--out-dir",
+                        str(link_dir),
+                        "--chosen",
+                        "LiteLLM Proxy",
+                        "--rationale",
+                        "Rationale",
+                        "--revisit",
+                        "Trigger",
+                    ]
+                ),
+                2,
+            )
+            self.assertEqual(list(real_dir.iterdir()), [])
+
+            # 2. Ancestor symlink rejected with exit 2 and writes nothing
+            nested_under_link = link_dir / "nested" / "adrs"
+            self.assertEqual(
+                main(
+                    [
+                        "render",
+                        "--session",
+                        str(session_path),
+                        "--out-dir",
+                        str(nested_under_link),
+                        "--chosen",
+                        "LiteLLM Proxy",
+                        "--rationale",
+                        "Rationale",
+                        "--revisit",
+                        "Trigger",
+                    ]
+                ),
+                2,
+            )
+            self.assertFalse((real_dir / "nested").exists())
+
+            # 3. Symlinked target file (both existing target and dangling) rejected
+            safe_out = root / "safe_out"
+            safe_out.mkdir()
+            secret_file = root / "secret.md"
+            secret_file.write_text("DO NOT TOUCH", encoding="utf-8")
+            (safe_out / "001-litellm-vs-ollama.md").symlink_to(secret_file)
+            self.assertEqual(
+                main(
+                    [
+                        "render",
+                        "--session",
+                        str(session_path),
+                        "--out-dir",
+                        str(safe_out),
+                        "--chosen",
+                        "LiteLLM Proxy",
+                        "--rationale",
+                        "Rationale",
+                        "--revisit",
+                        "Trigger",
+                    ]
+                ),
+                2,
+            )
+            self.assertEqual(secret_file.read_text(encoding="utf-8"), "DO NOT TOUCH")
+
+            dangling_out = root / "dangling_out"
+            dangling_out.mkdir()
+            (dangling_out / "001-litellm-vs-ollama.md").symlink_to(root / "missing.md")
+            self.assertEqual(
+                main(
+                    [
+                        "render",
+                        "--session",
+                        str(session_path),
+                        "--out-dir",
+                        str(dangling_out),
+                        "--chosen",
+                        "LiteLLM Proxy",
+                        "--rationale",
+                        "Rationale",
+                        "--revisit",
+                        "Trigger",
+                    ]
+                ),
+                2,
+            )
+            self.assertFalse((root / "missing.md").exists())
+
+            # 4. Markdown table cell sanitization in render_markdown
+            options = ["LiteLLM Proxy", "Ollama"]
+            risk = _valid_risk_scan(options)
+            risk["scores"]["LiteLLM Proxy"]["security"]["note"] = "a | b\nc\x00\x1f\tpipe|end"
+            risk["pros_cons"]["Ollama"]["pros"] = ["fast | local\nzero egress"]
+            record_stage(session_path, "RISK_SCAN", risk)
+            loaded = json.loads(session_path.read_text(encoding="utf-8"))
+            md = render_markdown(
+                loaded,
+                1,
+                {
+                    "chosen": "LiteLLM Proxy",
+                    "rationale": "Rationale",
+                    "revisit": "Trigger",
+                },
+            )
+            self.assertIn("a \\| b c pipe\\|end", md)
+            self.assertIn("fast \\| local zero egress", md)
+            # Every table row in Risk Matrix must have exact unescaped pipe count (4 pipes for 3 cols)
+            matrix_section = md.split("## 5-Dimension Risk Matrix", 1)[1].split("## ", 1)[0]
+            table_rows = [line for line in matrix_section.splitlines() if line.startswith("|")]
+            self.assertEqual(len(table_rows), 2 + len(RISK_DOMAINS))
+            for row in table_rows:
+                unescaped_pipes = len(row.replace("\\|", "")) - len(row.replace("\\|", "").replace("|", ""))
+                self.assertEqual(unescaped_pipes, 4, f"Broken table row: {row}")
+
+            # Pros & Cons table rows must also preserve exact column pipe count (4 pipes for 3 cols)
+            pc_section = md.split("## Pros & Cons", 1)[1].split("## ", 1)[0]
+            pc_rows = [line for line in pc_section.splitlines() if line.startswith("|")]
+            self.assertEqual(len(pc_rows), 2 + len(options))
+            for row in pc_rows:
+                unescaped_pipes = len(row.replace("\\|", "")) - len(row.replace("\\|", "").replace("|", ""))
+                self.assertEqual(unescaped_pipes, 4, f"Broken Pros & Cons row: {row}")
+
+            # Verify default --out-dir is Path("docs/decisions")
+            from decision_log import _build_parser
+
+            parsed_render = _build_parser().parse_args(
+                [
+                    "render",
+                    "--session",
+                    str(session_path),
+                    "--chosen",
+                    "LiteLLM Proxy",
+                    "--rationale",
+                    "Rationale",
+                    "--revisit",
+                    "Trigger",
+                ]
+            )
+            self.assertEqual(parsed_render.out_dir, Path("docs/decisions"))
 
 
 if __name__ == "__main__":
