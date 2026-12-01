@@ -1128,6 +1128,73 @@ class TestDecisionLog(unittest.TestCase):
             rendered_md = (clean_out / "001-litellm-vs-ollama.md").read_text(encoding="utf-8")
             self.assertIn("- **Chosen Option:** LiteLLM Proxy\n", rendered_md)
 
+    def test_skill_frontmatter_and_references_exist(self) -> None:
+        skill_dir = Path(__file__).resolve().parent.parent / "skills" / "dialectica"
+        skill_md_path = skill_dir / "SKILL.md"
+        domains_path = skill_dir / "references" / "domains.md"
+        fallacies_path = skill_dir / "references" / "fallacies.md"
+
+        self.assertTrue(skill_md_path.is_file(), f"Missing {skill_md_path}")
+        skill_text = skill_md_path.read_text(encoding="utf-8")
+        self.assertTrue(skill_text.startswith("---\n"), "SKILL.md must start with YAML frontmatter '---'")
+
+        fm_match = re.match(r"^---\n(.*?)\n---\n", skill_text, flags=re.DOTALL)
+        self.assertIsNotNone(fm_match, "SKILL.md must have a properly closed YAML frontmatter block")
+        frontmatter = fm_match.group(1) if fm_match else ""
+
+        self.assertRegex(frontmatter, r"(?m)^name:\s*dialectica\s*$")
+        desc_match = re.search(
+            r"(?ms)^description:\s*(?:[>|]-?\n((?:[ \t]+.+\n?)+)|(.+))$",
+            frontmatter,
+        )
+        self.assertIsNotNone(desc_match, "SKILL.md frontmatter must define a non-empty description")
+        desc_value = (desc_match.group(1) or desc_match.group(2) or "").strip() if desc_match else ""
+        self.assertTrue(bool(desc_value), "SKILL.md description must be non-empty")
+
+        self.assertIn("<HARD-GATE>", skill_text)
+        self.assertIn("</HARD-GATE>", skill_text)
+        for stage in (*REQUIRED_STAGES, "VERDICT"):
+            self.assertIn(stage, skill_text, f"SKILL.md must document stage {stage}")
+
+        skill_lower = skill_text.lower()
+        self.assertRegex(
+            skill_lower,
+            r"prompt[- ]injection",
+            "SKILL.md must include an explicit prompt-injection defense rule",
+        )
+        self.assertIn("untrusted", skill_lower)
+        self.assertNotIn("--html", skill_lower)
+        self.assertNotRegex(skill_lower, r"\bhtml\b", "SKILL.md must not reference HTML output")
+
+        self.assertTrue(domains_path.is_file(), f"Missing {domains_path}")
+        domains_text = domains_path.read_text(encoding="utf-8").strip()
+        self.assertTrue(bool(domains_text), "references/domains.md must be non-empty")
+        domains_lower = domains_text.lower()
+        for domain in RISK_DOMAINS:
+            self.assertIn(domain, domains_lower, f"domains.md must cover risk domain {domain!r}")
+
+        self.assertTrue(fallacies_path.is_file(), f"Missing {fallacies_path}")
+        fallacies_text = fallacies_path.read_text(encoding="utf-8").strip()
+        self.assertTrue(bool(fallacies_text), "references/fallacies.md must be non-empty")
+        fallacy_headings = re.findall(r"(?m)^##\s+.+$", fallacies_text)
+        self.assertGreaterEqual(
+            len(fallacy_headings),
+            8,
+            f"fallacies.md must cover at least 8 named engineering fallacies, found {len(fallacy_headings)}",
+        )
+        expected_fallacies = (
+            "Hype-Driven Development",
+            "Sunk Cost",
+            "Resume-Driven Architecture",
+            "False Dichotomy",
+            "Premature Optimization",
+            "Cargo Culting",
+            "Lock-in Blindness",
+            "Security-by-Obscurity",
+        )
+        for fallacy_name in expected_fallacies:
+            self.assertIn(fallacy_name, fallacies_text, f"fallacies.md must cover {fallacy_name!r}")
+
 
 if __name__ == "__main__":
     unittest.main()
